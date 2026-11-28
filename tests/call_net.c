@@ -59,6 +59,7 @@ struct link_profile {
 	double min_fps, min_screen_psnr;
 	guint max_freeze_ms, max_recovery_ms, max_dead_air_ms, max_delay_ms;
 	guint max_latency_ms;
+	guint audio_quantum;
 };
 
 /* Whether the call thread is busy at t, in ms from the start of the run. */
@@ -816,7 +817,7 @@ G_MODULE_EXPORT Uint32 __wrap_SDL_DequeueAudio(SDL_AudioDeviceID id, void *pcm,
 /* The playback device takes one callback's worth at a time. */
 static void feed_microphones(void)
 {
-	gint16 pcm[2 * 1024];
+	gint16 pcm[2 * 2048];
 
 	for (guint id = 1; id < MAX_DEVICES; id++) {
 		struct device *d = &devices[id];
@@ -967,6 +968,10 @@ static struct audio_result run_audio(const struct link_profile *profile,
 			break;
 		}
 	g_assert_cmpuint(speaker, >, 0);
+	if (profile->audio_quantum)
+		for (guint i = 1; i < MAX_DEVICES; i++)
+			if (devices[i].used)
+				devices[i].quantum = profile->audio_quantum;
 	link_init(&link, profile, 23);
 	link_init(&back, profile->reverse ? profile->reverse : profile, 11);
 	struct audio_feedback reports = { .sender = a, .min_loss_pct = 100 };
@@ -1462,6 +1467,15 @@ static void capture_ring(gconstpointer mode)
 				>, 0);
 		g_assert_cmpuint(audio_stamp(packet) - first, ==, i * samples);
 	}
+	/* A burst that exactly fills the ring still fits without a gap. */
+	for (int i = 0; i < 4; i++)
+		dev->input(dev->userdata, tone, bytes);
+	for (int i = 13; i <= 16; i++) {
+		g_assert_cmpint(line_audio_capture(audio, packet,
+						   sizeof(packet), &e),
+				>, 0);
+		g_assert_cmpuint(audio_stamp(packet) - first, ==, i * samples);
+	}
 	/* Six additional completed frames cannot fit in four slots. */
 	for (int i = 0; i < 6; i++)
 		dev->input(dev->userdata, tone, bytes);
@@ -1471,7 +1485,7 @@ static void capture_ring(gconstpointer mode)
 	dev->input(dev->userdata, tone, bytes);
 	g_assert_cmpint(line_audio_capture(audio, packet, sizeof(packet), &e),
 			>, 0);
-	g_assert_cmpuint(audio_stamp(packet) - first, ==, 19 * samples);
+	g_assert_cmpuint(audio_stamp(packet) - first, ==, 23 * samples);
 
 	/* Mute purges complete frames, the partially assembled slot and wake. */
 	dev->input(dev->userdata, tone, bytes);
@@ -1798,6 +1812,19 @@ static void group_audio_scenario(gconstpointer data)
 	}
 }
 
+static void large_audio_quantum(gconstpointer data)
+{
+	gboolean group = GPOINTER_TO_UINT(data);
+	struct link_profile p = clean;
+
+	p.name = "large-device-quantum";
+	p.audio_quantum = 2048;
+	struct audio_result r = run_audio(&p, group, !group);
+
+	g_assert_cmpfloat(r.dead_air_ms, <=, 1);
+	g_assert_cmpuint(r.probes, >=, AUDIO_SECONDS - 2);
+}
+
 /*
  * The kernel's send queue lets a weak uplink keep latency low: compared
  * with the same run that ignores it, delay drops and fps does not.
@@ -1885,6 +1912,10 @@ int main(int argc, char **argv)
 			     group_audio_scenario);
 	g_test_add_data_func("/net/audio/group-25pc", &asymmetric_burst,
 			     group_audio_scenario);
+	g_test_add_data_func("/net/audio/direct-large-quantum",
+			     GUINT_TO_POINTER(0), large_audio_quantum);
+	g_test_add_data_func("/net/audio/group-large-quantum",
+			     GUINT_TO_POINTER(1), large_audio_quantum);
 	g_test_add_func("/net/compare/weak-wifi-uplink", uplink_compare);
 	g_test_add_func("/net/compare/hd-video-audio", hd_compare);
 	return g_test_run();

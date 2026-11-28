@@ -51,6 +51,8 @@ enum {
 	/* PipeWire can drain SDL's queue 1024 samples at a time. */
 	JB_DEVICE_LOW = FRAME * 2, /* 40 ms waiting at the speaker */
 	JB_DECIDE = 1024, /* 21 ms: a missing packet waits until then */
+	DEVICE_DRAIN_MAX =
+		4096, /* bound the reserve after a scheduling stall */
 	JB_MIN_MS = 40,
 	JB_MAX_MS = 500,
 	JB_EXPAND_LIMIT = 10, /* frames of concealment with nothing buffered */
@@ -181,6 +183,7 @@ struct LineAudio {
 	struct jitter_buffer *jb;
 	struct transit_window transit;
 	guint trim_credit, group_expanded;
+	guint speaker_pending, speaker_drain;
 	guint16 transit_seq;
 	gboolean transit_xrtp;
 	/* Kernel receive time of the packet being handled, or 0 for now. */
@@ -382,10 +385,9 @@ static gboolean take_microphone(LineAudio *a, opus_int16 *pcm, guint bytes,
 
 	if (tail == head)
 		return FALSE;
-	/* After a stalled consumer, resume with the most recent full frame. */
+	/* A full ring still contains continuous audio until a frame is lost. */
 	if (head - tail == MIC_SLOTS) {
-		tail = head - 1;
-		guint end = r->slot[tail % MIC_SLOTS].stamp + samples;
+		guint end = r->slot[(head - 1) % MIC_SLOTS].stamp + samples;
 		guint produced = atomic_load_explicit(&r->produced,
 						      memory_order_acquire);
 
@@ -1134,9 +1136,33 @@ static int shorten_pcm(LineAudio *a, opus_int16 *pcm, int n, guint budget)
 	return n - lag;
 }
 
+/* SDL's requested sample count can differ from the server's actual drain.
+ * Track how much disappeared between reads, including our own writes.
+ */
+static guint speaker_queued(LineAudio *a)
+{
+	guint queued = SDL_GetQueuedAudioSize(a->playback) / sizeof(opus_int16);
+
+	if (queued < a->speaker_pending)
+		a->speaker_drain =
+			MAX(a->speaker_drain,
+			    MIN(a->speaker_pending - queued, DEVICE_DRAIN_MAX));
+	a->speaker_pending = queued;
+	return queued;
+}
+
+static gboolean speaker_queue(LineAudio *a, const opus_int16 *pcm,
+			      guint samples)
+{
+	if (SDL_QueueAudio(a->playback, pcm, samples * sizeof(*pcm)) < 0)
+		return FALSE;
+	a->speaker_pending += samples;
+	return TRUE;
+}
+
 static gboolean queue_pcm(LineAudio *a, opus_int16 *pcm, int samples)
 {
-	Uint32 queued = SDL_GetQueuedAudioSize(a->playback) / sizeof(*pcm);
+	Uint32 queued = speaker_queued(a);
 	Uint32 limit = a->group ? GROUP_PLAYBACK_LIMIT : PLAYBACK_LIMIT;
 	struct audio_interval *stats =
 		a->diagnostics ? &a->diagnostics->interval : NULL;
@@ -1152,8 +1178,7 @@ static gboolean queue_pcm(LineAudio *a, opus_int16 *pcm, int samples)
 			preroll = MIN((guint)preroll,
 				      target_ms(a, samples) * (RATE / 1000));
 
-		if (SDL_QueueAudio(a->playback, silence,
-				   preroll * sizeof(*pcm)) < 0)
+		if (!speaker_queue(a, silence, preroll))
 			return FALSE;
 		depth += preroll;
 		a->totals.silence += preroll;
@@ -1174,7 +1199,7 @@ static gboolean queue_pcm(LineAudio *a, opus_int16 *pcm, int samples)
 		samples = shorten_pcm(a, pcm, samples, samples / 50);
 	else
 		a->trim_credit = 0;
-	if (SDL_QueueAudio(a->playback, pcm, samples * sizeof(*pcm)) < 0)
+	if (!speaker_queue(a, pcm, samples))
 		return FALSE;
 	a->reception = LINE_MEDIA_PLAYABLE;
 	if (stats) {
@@ -1459,8 +1484,12 @@ static gint64 jb_playout(LineAudio *a, gint64 now)
 {
 	struct jitter_buffer *jb = a->jb;
 	gboolean drain = now == G_MAXINT64;
-	guint queued = SDL_GetQueuedAudioSize(a->playback) / sizeof(opus_int16);
-	guint target = target_ms(a, a->last_samples ? a->last_samples : FRAME);
+	guint queued = speaker_queued(a);
+	guint decide = MAX(JB_DECIDE, a->speaker_drain);
+	guint reserve = decide - JB_DECIDE;
+	guint low_water = JB_DEVICE_LOW + reserve;
+	guint target = target_ms(a, a->last_samples ? a->last_samples : FRAME) +
+		       reserve / (RATE / 1000);
 
 	if (!jb->playing) {
 		if (!jb->count)
@@ -1479,7 +1508,7 @@ static gint64 jb_playout(LineAudio *a, gint64 now)
 			opus_decoder_ctl(a->decoder, OPUS_RESET_STATE);
 		jb->restart = FALSE;
 	}
-	while (drain ? jb->count > 0 : queued < JB_DEVICE_LOW) {
+	while (drain ? jb->count > 0 : queued < low_water) {
 		opus_int16 pcm[MAX_PCM];
 		int n, skip = 0,
 		       length = a->last_samples ? a->last_samples : FRAME;
@@ -1533,7 +1562,7 @@ static gint64 jb_playout(LineAudio *a, gint64 now)
 				a->totals.dropped += n - shorter;
 				n = shorter;
 			}
-		} else if (!drain && queued >= JB_DECIDE) {
+		} else if (!drain && queued >= decide) {
 			/* The speaker still has audio: decide as late as can be. */
 			break;
 		} else if (head && (drain || level >= target ||
@@ -1566,7 +1595,7 @@ static gint64 jb_playout(LineAudio *a, gint64 now)
 				break;
 			a->totals.concealed += n;
 		}
-		if (SDL_QueueAudio(a->playback, pcm, n * sizeof(*pcm)) < 0)
+		if (!speaker_queue(a, pcm, n))
 			break;
 		a->reception = LINE_MEDIA_PLAYABLE;
 		queued += n;
@@ -1574,8 +1603,8 @@ static gint64 jb_playout(LineAudio *a, gint64 now)
 	if (drain || !jb->playing)
 		return drain || !jb->count ? G_MAXINT64 : now + 5000;
 	guint low = !jb->count || jb->packet[0].stamp != jb->next_stamp ?
-			    JB_DECIDE :
-			    JB_DEVICE_LOW;
+			    decide :
+			    low_water;
 
 	return now + MAX(1000, (gint64)(queued - MIN(queued, low)) *
 				       G_USEC_PER_SEC / RATE);
@@ -1593,9 +1622,10 @@ static gint64 group_playout_due(LineAudio *a, gint64 now)
 	if (now == G_MAXINT64 || a->first_rx ||
 	    a->group_expanded >= JB_EXPAND_LIMIT * FRAME)
 		return G_MAXINT64;
-	guint queued = SDL_GetQueuedAudioSize(a->playback) / sizeof(opus_int16);
+	guint queued = speaker_queued(a);
+	guint guard = MAX(FRAME, a->speaker_drain);
 
-	if (queued < FRAME) {
+	while (queued < guard && a->group_expanded < JB_EXPAND_LIMIT * FRAME) {
 		opus_int16 pcm[FRAME];
 
 		if (a->last_xrtp) {
@@ -1620,14 +1650,16 @@ static gint64 group_playout_due(LineAudio *a, gint64 now)
 		} else if (opus_decode(a->decoder, NULL, 0, pcm, FRAME,
 				       FALSE) != FRAME)
 			return G_MAXINT64;
-		if (SDL_QueueAudio(a->playback, pcm, sizeof(pcm)) < 0)
+		if (!speaker_queue(a, pcm, FRAME))
 			return G_MAXINT64;
 		a->group_expanded += FRAME;
 		a->totals.concealed += FRAME;
 		queued += FRAME;
 	}
+	if (a->group_expanded >= JB_EXPAND_LIMIT * FRAME)
+		return G_MAXINT64;
 	return now + MAX(G_GINT64_CONSTANT(1000),
-			 (gint64)(queued - FRAME) * G_USEC_PER_SEC / RATE);
+			 (gint64)(queued - guard) * G_USEC_PER_SEC / RATE);
 }
 
 gint64 line_audio_playout(LineAudio *a, gint64 now)
@@ -1655,10 +1687,11 @@ gint64 line_audio_playout(LineAudio *a, gint64 now)
 
 static gint64 group_reorder_time(LineAudio *a)
 {
-	gint64 queued =
-		SDL_GetQueuedAudioSize(a->playback) / sizeof(opus_int16);
+	gint64 queued = speaker_queued(a);
 	gint64 available =
-		queued * G_USEC_PER_SEC / RATE - GROUP_OUTPUT_GUARD_US;
+		queued * G_USEC_PER_SEC / RATE -
+		MAX(GROUP_OUTPUT_GUARD_US,
+		    (gint64)a->speaker_drain * G_USEC_PER_SEC / RATE);
 
 	gint64 limit = a->transit.count < 3 ?
 			       GROUP_REORDER_US :
