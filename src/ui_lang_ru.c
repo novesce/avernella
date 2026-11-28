@@ -3,6 +3,18 @@
 #include "ui_lang_table.h"
 
 static const char *const strings[][2] = {
+	{ "Call", "Позвонить" },
+	{ "Refresh QR", "Обновить QR" },
+	{ "Refreshing…", "Обновление…" },
+	{ "Choose where to save in the desktop dialog.",
+	  "Выберите место сохранения в окне рабочего стола." },
+	{ "The desktop save dialog is not available.",
+	  "Окно сохранения рабочего стола недоступно." },
+	{ "Audio only", "Только звук" },
+	{ "Could not save the file.", "Не удалось сохранить файл." },
+	{ "Could not open this video.", "Не удалось открыть это видео." },
+	{ "This video has no picture or sound that Avernella can play.",
+	  "В этом видео нет изображения или звука, которые может воспроизвести Avernella." },
 	{ "Some offline chat data could not be deleted.",
 	  "Не удалось удалить часть сохранённых данных чатов." },
 	{ "Check delivery", "Проверить доставку" },

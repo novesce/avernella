@@ -23,7 +23,7 @@ RelationService failures carry their own error enum. `relation()` in `friends.c`
 
 `line_friends_page()` and `line_managed_friends_page()`:
 
-1. **IDs:** `getUserFriendIds` on `/RE4` with `{1: {1: cursor, 2: 2}}` (2 = not blocked). The blocked view uses 1, and the recommendations view uses `getUserRecommendIds`. Reply field 1 is a page of MIDs and field 2 the next cursor. The worker owns the cursor; the UI only says "next page".
+1. **IDs:** `getUserFriendIds` on `/RE4` with `{1: {1: cursor, 2: 2}}` (2 = not blocked). The blocked view uses 1. The worker still has a recommendations view (`getUserRecommendIds`), but the UI no longer offers it. Reply field 1 is a page of MIDs and field 2 the next cursor. The worker owns the cursor; the UI only says "next page".
 2. **Details:** `getContactsV3` on `/RE4` with `{1: {1: [{1: mid}, …]}}`, falling back to `getContactsV2` on `/S4` for older servers.
 3. **Rows:** `{id, profileName, overrideName, avatarKey, favorite, hidden, blocked, canAdd, official, recommended}`. Hidden and blocked friends are left out of the main directory and shown under **Manage**.
 
@@ -50,7 +50,7 @@ Adding someone from elsewhere uses other arms of the same tracking union (`line_
 
 **QR images.** **Read QR image** decodes a saved picture with ZBar ([`qr_scan.c`](../../src/qr_scan.c), loading `libzbar.so.0` with `dlopen` only when used) and feeds the text into the link lookup.
 
-**Your own invite.** `friendInvite` calls `getUserTicket` on `/S4` and builds your personal `https://line.me/ti/p/<ticket>` link, which the UI shows as a QR code.
+**Your own invite.** `friendInvite` calls `getUserTicket` on `/S4` and builds your personal `https://line.me/ti/p/<ticket>` link, which the UI shows as a QR code. **Refresh QR** sends `friendInvite` with `refresh`, which calls `generateUserTicket` for a new ticket.
 
 ## Pacing searches and adds
 

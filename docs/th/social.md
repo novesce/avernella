@@ -23,7 +23,7 @@
 
 `line_friends_page()` และ `line_managed_friends_page()`
 
-1. **รหัส:** `getUserFriendIds` บน `/RE4` ด้วย `{1: {1: cursor, 2: 2}}` (2 = ไม่ถูกบล็อก) มุมมองที่บล็อกใช้ 1 และมุมมองคำแนะนำใช้ `getUserRecommendIds` ฟิลด์ 1 ของคำตอบคือ MID หนึ่งหน้า ฟิลด์ 2 คือ cursor ถัดไป worker เป็นผู้ถือ cursor UI บอกแค่ "หน้าถัดไป"
+1. **รหัส:** `getUserFriendIds` บน `/RE4` ด้วย `{1: {1: cursor, 2: 2}}` (2 = ไม่ถูกบล็อก) มุมมองที่บล็อกใช้ 1 worker ยังมีมุมมองคำแนะนำ (`getUserRecommendIds`) แต่ UI ไม่มีให้เลือกแล้ว ฟิลด์ 1 ของคำตอบคือ MID หนึ่งหน้า ฟิลด์ 2 คือ cursor ถัดไป worker เป็นผู้ถือ cursor UI บอกแค่ "หน้าถัดไป"
 2. **รายละเอียด:** `getContactsV3` บน `/RE4` ด้วย `{1: {1: [{1: mid}, …]}}` ถอยไปใช้ `getContactsV2` บน `/S4` สำหรับเซิร์ฟเวอร์รุ่นเก่า
 3. **แถว:** `{id, profileName, overrideName, avatarKey, favorite, hidden, blocked, canAdd, official, recommended}` เพื่อนที่ซ่อนและบล็อกไม่อยู่ในรายชื่อหลัก แต่แสดงใต้ **Manage**
 
@@ -50,7 +50,7 @@ worker จำผลลัพธ์ไว้ (`lookup_result` ช่วงเว�
 
 **รูป QR** **Read QR image** ถอดรหัสรูปที่บันทึกไว้ด้วย ZBar ([`qr_scan.c`](../../src/qr_scan.c) ซึ่งโหลด `libzbar.so.0` ด้วย `dlopen` เฉพาะตอนใช้) แล้วส่งข้อความที่ได้เข้าการค้นหาด้วยลิงก์
 
-**ลิงก์เชิญของคุณเอง** `friendInvite` เรียก `getUserTicket` บน `/S4` แล้วสร้างลิงก์ส่วนตัว `https://line.me/ti/p/<ticket>` ซึ่ง UI แสดงเป็น QR code
+**ลิงก์เชิญของคุณเอง** `friendInvite` เรียก `getUserTicket` บน `/S4` แล้วสร้างลิงก์ส่วนตัว `https://line.me/ti/p/<ticket>` ซึ่ง UI แสดงเป็น QR code **รีเฟรช QR** ส่ง `friendInvite` พร้อม `refresh` ซึ่งเรียก `generateUserTicket` เพื่อขอตั๋วใหม่
 
 ## การเว้นจังหวะการค้นหาและการเพิ่มเพื่อน
 

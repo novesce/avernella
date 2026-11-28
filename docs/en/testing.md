@@ -19,7 +19,7 @@ make build/test-liff            # build one test
 
 Some tests need extra tools at run time:
 
-- FFmpeg (`ffmpeg`, `ffprobe`) for `test-video-record` and `test-video-play`.
+- FFmpeg (`ffmpeg`, `ffprobe`) for `test-video-record`, `test-video-play`, `test-media-player` and the video case of `test-ui-image-overlay`.
 - SDL's dummy video driver for the UI tests (they set it themselves).
 
 ## Group video and screen sharing
@@ -100,6 +100,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-denoise` | `call_denoise.c` | RNNoise on synthetic audio |
 | `test-video-record` | `video_record.c` | Recording a generated picture and tone, checked with ffprobe, cancellation, cleanup |
 | `test-video-play` | `video_play.c` | Playback process handling |
+| `test-media-player` | `media_player.c` | Software decoding to I420, sound, pause, seeking, the end of a clip, scaling to 1920 × 1080, display rotation, damaged files |
 | `test-profile-image` | `profile_image.c` | Crop, scale, transparency, JPEG output |
 | `test-clipboard-paste` | `clipboard_paste.c` | Picture paste staging |
 | `test-qr-scan` | `qr_scan.c` | ZBar loading and decoding (wrapped `dlopen`) |
@@ -111,7 +112,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-ui-emoji` | `ui_emoji.c` | Draft tokens and export ranges |
 | `test-ui-flex` | `ui_flex.c` | Flex layout |
 | `test-ui-friends` | `ui_friends.c` | Friends screen behavior |
-| `test-ui-tray` | `ui_tray.c` | Tray properties, menu, separate activation tokens, quit confirmation and background permission on a private bus |
+| `test-ui-tray` | `ui_tray.c` | Tray properties, menu, separate activation tokens, Quit without a dialog, and background permission (allowed, denied, no portal) on a private bus |
 | `test-ui-notifications` | `ui_notifications.c` | Markup handling across service owner changes, also checked through a filtered D-Bus proxy when available |
 | `test-ui-read` | `ui_read.c` | The read-receipt rules in `ui_private.h` |
 | `test-ui-theme` | `ui_theme.c` | Theme file reading and toggling |

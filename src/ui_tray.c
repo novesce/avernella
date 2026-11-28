@@ -110,8 +110,7 @@ static struct {
 	Uint32 event;
 	gint available;
 	gint background;
-	gint confirming_quit;
-	gboolean flatpak, close_pending;
+	gboolean flatpak, close_pending, minimized;
 	guint background_signal;
 	guint pending;
 	struct host hosts[2];
@@ -160,9 +159,6 @@ static void queue_action(enum tray_action which, const char *sender)
 {
 	SDL_Event e = { 0 };
 
-	if (which == QUIT &&
-	    !g_atomic_int_compare_and_exchange(&tray.confirming_quit, 0, 1))
-		return;
 	e.type = tray.event;
 	e.user.code = which;
 	e.user.data1 = NULL;
@@ -178,11 +174,8 @@ static void queue_action(enum tray_action which, const char *sender)
 		}
 		g_hash_table_remove(tray.activations, sender);
 	}
-	if (SDL_PushEvent(&e) != 1) {
+	if (SDL_PushEvent(&e) != 1)
 		g_free(e.user.data1);
-		if (which == QUIT)
-			g_atomic_int_set(&tray.confirming_quit, 0);
-	}
 }
 
 static void availability(void)
@@ -220,12 +213,32 @@ static void background_response(GDBusConnection *bus, const char *sender,
 		queue_action(BACKGROUND_ALLOWED, NULL);
 }
 
+/*
+ * Desktops such as Hyprland, Sway and older KDE have no Background portal.
+ * Nothing then watches or stops sandboxed apps without a window, so the
+ * window may hide in the tray as it does outside Flatpak.
+ */
+static gboolean no_background_portal(const GError *error)
+{
+	return g_error_matches(error, G_DBUS_ERROR,
+			       G_DBUS_ERROR_UNKNOWN_METHOD) ||
+	       g_error_matches(error, G_DBUS_ERROR,
+			       G_DBUS_ERROR_UNKNOWN_INTERFACE) ||
+	       g_error_matches(error, G_DBUS_ERROR,
+			       G_DBUS_ERROR_UNKNOWN_OBJECT) ||
+	       g_error_matches(error, G_DBUS_ERROR,
+			       G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+	       g_error_matches(error, G_DBUS_ERROR,
+			       G_DBUS_ERROR_NAME_HAS_NO_OWNER);
+}
+
 static void background_requested(GObject *source, GAsyncResult *result,
 				 gpointer data)
 {
 	GDBusConnection *bus = G_DBUS_CONNECTION(source);
+	g_autoptr(GError) error = NULL;
 	g_autoptr(GVariant) reply =
-		g_dbus_connection_call_finish(bus, result, NULL);
+		g_dbus_connection_call_finish(bus, result, &error);
 	g_autofree char *expected = data;
 	const char *path = NULL;
 
@@ -236,7 +249,12 @@ static void background_requested(GObject *source, GAsyncResult *result,
 		g_dbus_connection_signal_unsubscribe(bus,
 						     tray.background_signal);
 		tray.background_signal = 0;
-		g_atomic_int_set(&tray.background, BACKGROUND_DECLINED);
+		if (!reply && no_background_portal(error)) {
+			g_atomic_int_set(&tray.background, BACKGROUND_GRANTED);
+			queue_action(BACKGROUND_ALLOWED, NULL);
+		} else {
+			g_atomic_int_set(&tray.background, BACKGROUND_DECLINED);
+		}
 	}
 }
 
@@ -799,18 +817,34 @@ void ui_tray_stop(void)
 	g_clear_pointer(&tray.name, g_free);
 	tray.event = 0;
 	tray.background = BACKGROUND_UNASKED;
-	tray.confirming_quit = 0;
-	tray.close_pending = FALSE;
+	tray.close_pending = tray.minimized = FALSE;
 	memset(tray.hosts, 0, sizeof(tray.hosts));
 }
 
 void ui_present_window(SDL_Window *window)
 {
-	tray.close_pending = FALSE;
+	Uint32 flags = SDL_GetWindowFlags(window);
+	gboolean minimized =
+		(flags & SDL_WINDOW_MINIMIZED) ||
+		(tray.minimized && !(flags & SDL_WINDOW_INPUT_FOCUS));
+
+	tray.close_pending = tray.minimized = FALSE;
+	/*
+	 * Wayland has no request that brings back a minimized window, and
+	 * SDL_RestoreWindow() cannot do it either. A window that is mapped
+	 * again gets a new toplevel, which the compositor shows normally.
+	 */
+	if (minimized && !(flags & SDL_WINDOW_HIDDEN) &&
+	    !g_strcmp0(SDL_GetCurrentVideoDriver(), "wayland"))
+		SDL_HideWindow(window);
 	SDL_ShowWindow(window);
 	if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)
 		SDL_RestoreWindow(window);
-	/* X11 uses the window manager; Wayland also accepts a panel token. */
+	/*
+	 * X11 uses the window manager. On Wayland SDL asks for focus with its
+	 * own xdg_activation_v1 token; a token from the panel follows after
+	 * the first frame, in ui_tray_presented().
+	 */
 	SDL_RaiseWindow(window);
 }
 
@@ -833,29 +867,6 @@ gboolean ui_tray_hide(SDL_Window *window)
 	return TRUE;
 }
 
-/* StatusNotifierWatcher does not identify the host that forwards a click. */
-static gboolean confirm_quit(SDL_Window *window)
-{
-	const SDL_MessageBoxButtonData buttons[] = {
-		{ SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT |
-			  SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,
-		  0, _("Cancel") },
-		{ 0, 1, _("Quit Avernella") },
-	};
-	const SDL_MessageBoxData dialog = {
-		.flags = SDL_MESSAGEBOX_INFORMATION,
-		.window = window,
-		.title = _("Confirm action"),
-		.message = _("Quit Avernella"),
-		.numbuttons = G_N_ELEMENTS(buttons),
-		.buttons = buttons,
-	};
-	int chosen = 0;
-
-	ui_present_window(window);
-	return SDL_ShowMessageBox(&dialog, &chosen) == 0 && chosen == 1;
-}
-
 void ui_tray_close(SDL_Window *window)
 {
 	if (ui_tray_hide(window))
@@ -871,6 +882,7 @@ void ui_tray_close(SDL_Window *window)
 	}
 	tray.close_pending = g_atomic_int_get(&tray.background) ==
 			     BACKGROUND_PENDING;
+	tray.minimized = TRUE;
 	SDL_MinimizeWindow(window);
 }
 
@@ -884,9 +896,14 @@ gboolean ui_tray_event(const SDL_Event *event, SDL_Window *window,
 	gboolean hidden = flags & SDL_WINDOW_HIDDEN;
 
 	if (action == QUIT) {
-		if (!*quitting && confirm_quit(window))
-			*quitting = TRUE;
-		g_atomic_int_set(&tray.confirming_quit, 0);
+		/*
+		 * Quit from the menu ends the main loop like Ctrl+Q. The caller
+		 * then stops the tray, the worker and its network and sync
+		 * threads. No desktop dialog: SDL would start zenity, which a
+		 * Flatpak runtime does not have, and block the main loop.
+		 */
+		g_clear_pointer(&pending_activation, g_free);
+		*quitting = TRUE;
 	} else if (action == SHOW || (action == HOST_GONE && hidden &&
 				      !g_atomic_int_get(&tray.available))) {
 		if (event->user.data1) {

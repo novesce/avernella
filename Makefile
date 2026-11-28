@@ -103,6 +103,13 @@ endif
 SOURCES += chat_lists shared_content ui_chat_lists ui_chat_tools ui_shared_content ui_notifications screenshot
 SOURCES += ui_instance ui_tray ui_window file_chooser ui_logo video_play talk_sync flex_asset ui_flex qr_scan profile_image ui_profile rich_message clipboard_paste
 SOURCES += liff liff_url ui_liff chiptune ui_sounds call_denoise ui_gpu_scroll ui_gpu ui_theme ui_lang
+# The in-app media player decodes with FFmpeg's libraries. Without them,
+# video attachments open in an external ffplay window instead.
+MEDIA_PLAYER_PKGS = libavformat libavcodec libavutil libswscale libswresample
+MEDIA_PLAYER ?= $(shell pkg-config --exists $(MEDIA_PLAYER_PKGS) && echo 1 || echo 0)
+ifeq ($(MEDIA_PLAYER),1)
+SOURCES += media_player
+endif
 # Interface translations, one table per language (see src/ui_lang_table.h).
 UI_LANGS = ui_lang_ja ui_lang_ko ui_lang_th ui_lang_zh_hans ui_lang_zh_hant ui_lang_vi ui_lang_id ui_lang_ms ui_lang_fr ui_lang_de ui_lang_it ui_lang_es ui_lang_pt ui_lang_ru ui_lang_ar ui_lang_tr
 SOURCES += $(UI_LANGS)
@@ -140,6 +147,9 @@ TESTS += build/test-chat-lists build/test-shared-content build/test-ui-tray buil
 TESTS += build/test-ui-notifications build/test-file-chooser
 TESTS += build/test-video-play build/test-talk-sync build/test-live-sync
 TESTS += build/test-flex-asset build/test-ui-flex
+ifeq ($(MEDIA_PLAYER),1)
+TESTS += build/test-media-player
+endif
 TESTS += build/test-ui-refresh build/test-ui-chat-refresh
 TESTS += build/test-ui-worker-stop
 TESTS += build/test-screencast-portal
@@ -355,6 +365,16 @@ build/test-call-video: private LDFLAGS += -Wl,--wrap=av_hwframe_transfer_data
 build/test-call-video: private LDFLAGS += -Wl,--wrap=av_hwdevice_ctx_create,--wrap=g_file_read_link,--wrap=g_file_get_contents
 avernella build/test-call build/test-call-video build/test-call-net: private LDLIBS += $(shell pkg-config --libs $(CALL_HWDECODE_PKGS))
 endif
+MEDIA_PLAYER_DEFINE := \#define LINE_MEDIA_PLAYER $(MEDIA_PLAYER)
+ifneq ($(file <build/media_player_config.h),$(MEDIA_PLAYER_DEFINE))
+.PHONY: force-media-player-config
+build/media_player_config.h: force-media-player-config
+endif
+build/media_player_config.h: | build
+	@printf '%s\n' '$(MEDIA_PLAYER_DEFINE)' > $@.tmp
+	mv -f $@.tmp $@
+build/ui_media.o: build/media_player_config.h
+build/ui_media.o: override CPPFLAGS += -Ibuild
 CALL_HWDECODE_DEFINE := \#define CALL_HWDECODE $(CALL_HWCODECS)
 ifneq ($(file <build/call_hwdecode_config.h),$(CALL_HWDECODE_DEFINE))
 .PHONY: force-hwdecode-config
@@ -449,6 +469,8 @@ build/test-ui-call-fullscreen build/test-ui-refresh: private LDFLAGS += -Wl,--wr
 build/test-ui-refresh: tests/ui_refresh.c build/ui_gpu.o
 build/test-ui-image-overlay: private LDFLAGS += -Wl,--wrap=ui_rpc
 build/test-ui-image-overlay: tests/ui_image_overlay.c build/ui_gpu.o
+build/test-ui-image-overlay: private CPPFLAGS += -Ibuild
+build/test-ui-image-overlay: | build/media_player_config.h
 build/test-ui-call-fullscreen: tests/ui_call_fullscreen.c build/ui_gpu.o
 build/test-ui-chat-refresh: private LDFLAGS += -Wl,--wrap=SDL_PollEvent
 build/test-ui-chat-refresh: tests/ui_chat_refresh.c build/ui_gpu.o build/tune.o
@@ -465,6 +487,12 @@ build/render-bench: tests/render_bench.c build/ui_gpu.o
 UI_FIXTURE_TARGETS = build/render-bench build/test-ui-call-fullscreen build/test-ui-scroll-scene build/test-ui-refresh
 UI_FIXTURE_TARGETS += build/test-ui-chat-refresh build/test-ui-image-overlay
 UI_FIXTURE_TARGETS += build/test-ui-worker-stop
+ifeq ($(MEDIA_PLAYER),1)
+build/media_player.o build/test-media-player: private CPPFLAGS += $(shell pkg-config --cflags $(MEDIA_PLAYER_PKGS))
+build/test-media-player: tests/media_player.c build/media_player.o
+avernella $(UI_FIXTURE_TARGETS): build/media_player.o
+avernella $(UI_FIXTURE_TARGETS) build/test-media-player: private LDLIBS += $(shell pkg-config --libs $(MEDIA_PLAYER_PKGS))
+endif
 $(UI_FIXTURE_TARGETS): build/ui.o build/gpu_health.o build/ui_draw.o build/ui_media.o build/video_record.o build/ui_motion.o build/ui_pixels.o build/ui_emoji.o build/ui_apng.o build/ui_friends.o build/ui_groups.o build/ui_openchat.o build/ui_find.o
 $(UI_FIXTURE_TARGETS): build/ui_chat_lists.o build/chat_lists.o build/ui_chat_tools.o build/ui_shared_content.o build/ui_notifications.o build/ui_tray.o build/ui_instance.o build/video_play.o build/ui_flex.o build/flex_asset.o build/qr_scan.o
 $(filter-out build/test-ui-scroll-scene,$(UI_FIXTURE_TARGETS)): build/screenshot.o

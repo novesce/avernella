@@ -37,8 +37,7 @@ enum friends_page {
 enum friends_directory {
 	EVERYONE,
 	HIDDEN,
-	BLOCKED,
-	RECOMMENDED
+	BLOCKED
 };
 
 enum friend_command {
@@ -53,7 +52,6 @@ enum friend_command {
 	BLOCKING,
 	GET_PROFILE,
 	EDIT_PROFILE,
-	ADD_RECOMMENDED,
 	DELETE_FRIEND,
 	KEEP_MEMO,
 	N_REQUESTS
@@ -79,7 +77,7 @@ enum friends_control {
 	CONFIRM,
 	CANCEL,
 	PROFILE_PAGE,
-	RECOMMEND_PAGE,
+	REFRESH_QR,
 	EDIT_MY_NAME,
 	EDIT_MY_STATUS,
 	ALL_PAGE,
@@ -96,8 +94,8 @@ static const char *const methods[] = { "friends",	   "findFriend",
 				       "friendInvite",	   "setFriendFavorite",
 				       "renameFriend",	   "setFriendHidden",
 				       "setFriendBlocked", "myProfile",
-				       "updateMyProfile",  "addRecommendation",
-				       "deleteFriend",	   "openKeepMemo" };
+				       "updateMyProfile",  "deleteFriend",
+				       "openKeepMemo" };
 
 static struct {
 	enum friends_page page;
@@ -113,14 +111,14 @@ static struct {
 	char *next, *note, *url, *open_target;
 	QRcode *qr;
 	int first, selected, hover, hover_tab, top;
-	gboolean loaded, drag;
+	gboolean loaded, drag, refresh_ticket;
 	/* Header tabs, as in Discord's Friends view. */
 	Rect tab[N_TABS];
 	enum friends_control tab_id[N_TABS];
 	int tabs;
 	Rect bounds, back, add, invite, entry, list, more, submit, scan, card,
 		fav, save, manage, hidden, blocked, remove_btn, confirm, cancel,
-		profile_button, recommendations;
+		profile_button, refresh;
 } f;
 
 static void replace(char **at, const char *value)
@@ -276,13 +274,16 @@ static gboolean rpc(enum friend_command cmd, const char *key, const char *value)
 	if (key)
 		json_object_object_add(args, key,
 				       json_object_new_string(value));
+	/* friendInvite with refresh issues a new personal QR ticket. */
+	if (cmd == TICKET && f.refresh_ticket)
+		json_object_object_add(args, "refresh",
+				       json_object_new_boolean(TRUE));
+	f.refresh_ticket = FALSE;
 	if (cmd == LIST && f.directory != EVERYONE)
 		json_object_object_add(
 			args, "view",
 			json_object_new_string(
-				f.directory == HIDDEN	   ? "hidden" :
-				f.directory == RECOMMENDED ? "recommendations" :
-							     "blocked"));
+				f.directory == HIDDEN ? "hidden" : "blocked"));
 	if (cmd == VISIBILITY || cmd == BLOCKING) {
 		const char *which = cmd == VISIBILITY ? "hidden" : "blocked";
 
@@ -367,7 +368,7 @@ static void roster(enum friends_directory directory)
 void ui_friends_show_view(int directory)
 {
 	if (ui.friends && ui.connected && directory >= EVERYONE &&
-	    directory <= RECOMMENDED)
+	    directory <= BLOCKED)
 		roster(directory);
 }
 
@@ -424,13 +425,6 @@ static void details(Json *row)
 static void activate(void)
 {
 	if (f.page == DETAILS) {
-		if (f.directory == RECOMMENDED) {
-			if (known(f.person, "recommended") &&
-			    known(f.person, "canAdd"))
-				rpc(ADD_RECOMMENDED, "id",
-				    ui_string(f.person, "id", ""));
-			return;
-		}
 		if (f.person && !known(f.person, "hidden") &&
 		    !known(f.person, "blocked"))
 			rpc(OPEN_CHAT, "id", ui_string(f.person, "id", ""));
@@ -520,25 +514,6 @@ gboolean ui_friends_reply(const char *method, guint tag, Json *result,
 					_("Could not read your profile."));
 		return TRUE;
 	}
-	if (cmd == ADD_RECOMMENDED) {
-		if (!error &&
-		    !g_strcmp0(subject, ui_string(result, "id", NULL)) &&
-		    known(result, "friend")) {
-			if (f.directory == RECOMMENDED &&
-			    (same || f.page == ROSTER)) {
-				forget_roster();
-				page(ROSTER);
-				replace(&f.note, _("Friend added."));
-			} else if (f.directory == EVERYONE && f.loaded) {
-				store_row(result);
-				update_filter();
-			}
-		} else if (same)
-			replace(&f.note,
-				error ? error :
-					_("Could not confirm this friend."));
-		return TRUE;
-	}
 	if (cmd == LIST) {
 		Json *items = ui_field(result, "friends");
 
@@ -622,14 +597,21 @@ gboolean ui_friends_reply(const char *method, guint tag, Json *result,
 	}
 	if (cmd == TICKET) {
 		const char *url = ui_string(result, "url", "");
+		QRcode *code = NULL;
 
-		if (*url && strlen(url) <= 2048)
-			f.qr = QRcode_encodeString8bit(url, 0, QR_ECLEVEL_M);
-		if (f.qr)
+		/* The personal ticket link, https://line.me/ti/p/<ticketId>. */
+		if (*url && strlen(url) <= 2048 &&
+		    g_str_has_prefix(url, "https://line.me/ti/p/"))
+			code = QRcode_encodeString8bit(url, 0, QR_ECLEVEL_M);
+		if (code) {
+			g_clear_pointer(&f.qr, QRcode_free);
+			f.qr = code;
 			replace(&f.url, url);
-		else
+			replace(&f.note, NULL);
+		} else if (!f.qr) {
 			replace(&f.note,
 				_("Your account has no personal invite link available."));
+		}
 	} else if (cmd == FAVORITE || cmd == RENAME) {
 		drop(&f.person);
 		f.person = json_object_get(result);
@@ -731,10 +713,9 @@ static enum friends_control current_tab(void)
 	case EDIT_STATUS:
 		return PROFILE_PAGE;
 	default:
-		return f.directory == HIDDEN	  ? HIDDEN_PAGE :
-		       f.directory == BLOCKED	  ? BLOCKED_PAGE :
-		       f.directory == RECOMMENDED ? RECOMMEND_PAGE :
-						    ALL_PAGE;
+		return f.directory == HIDDEN  ? HIDDEN_PAGE :
+		       f.directory == BLOCKED ? BLOCKED_PAGE :
+						ALL_PAGE;
 	}
 }
 
@@ -750,7 +731,6 @@ static void header(int x0, int w)
 		{ ALL_PAGE, _("All"), _("All"), 44, 36 },
 		{ HIDDEN_PAGE, _("Hidden"), _("Hidden"), 70, 58 },
 		{ BLOCKED_PAGE, _("Blocked"), _("Blocked"), 76, 64 },
-		{ RECOMMEND_PAGE, _("Suggestions"), _("Suggested"), 106, 84 },
 		{ PROFILE_PAGE, _("Profile"), _("Profile"), 66, 56 },
 		{ QR_PAGE, _("My QR Code"), "QR", 102, 40 },
 		{ ADD_PAGE, _("Add Friend"), _("Add"), 98, 52 },
@@ -826,7 +806,7 @@ void ui_friends_draw(void)
 		f.card = f.save = f.fav = (Rect){ 0 };
 	f.manage = f.hidden = f.blocked = f.remove_btn = f.confirm = f.cancel =
 		(Rect){ 0 };
-	f.profile_button = f.recommendations = (Rect){ 0 };
+	f.profile_button = f.refresh = (Rect){ 0 };
 	if (f.page == PROFILE) {
 		if (f.profile) {
 			ui_draw_profile(f.profile, (Rect){ x, 91, 52, 52 });
@@ -881,10 +861,7 @@ void ui_friends_draw(void)
 		f.blocked = (Rect){ x, 146, MIN(content, 195), 38 };
 		button(f.hidden, _("Hidden friends"), FALSE, HIDDEN_PAGE);
 		button(f.blocked, _("Blocked friends"), FALSE, BLOCKED_PAGE);
-		f.recommendations = (Rect){ x, 198, MIN(content, 218), 38 };
-		f.profile_button = (Rect){ x, 250, MIN(content, 195), 38 };
-		button(f.recommendations, _("Friend recommendations"), FALSE,
-		       RECOMMEND_PAGE);
+		f.profile_button = (Rect){ x, 198, MIN(content, 195), 38 };
 		button(f.profile_button, _("My profile"), FALSE, PROFILE_PAGE);
 	} else if (f.page == ROSTER) {
 		/* The roster spans the pane with Discord's 30 px gutters. */
@@ -911,8 +888,6 @@ void ui_friends_draw(void)
 				      450, MUTED, TRUE);
 		const char *title = f.directory == HIDDEN  ? "HIDDEN" :
 				    f.directory == BLOCKED ? "BLOCKED" :
-				    f.directory == RECOMMENDED ?
-							     "SUGGESTIONS" :
 							     _("ALL FRIENDS");
 		g_autofree char *count = g_strdup_printf(
 			"%s — %u", title, f.filtered ? f.filtered->len : 0);
@@ -948,11 +923,8 @@ void ui_friends_draw(void)
 					    DIVIDER);
 			ui_draw_profile(row, (Rect){ r.x, r.y + 15, 32, 32 });
 			const char *sub_line =
-				f.directory == HIDDEN ? _("Hidden") :
-				f.directory == BLOCKED ?
-							_("Blocked") :
-				f.directory == RECOMMENDED ?
-							_("Suggested for you") :
+				f.directory == HIDDEN  ? _("Hidden") :
+				f.directory == BLOCKED ? _("Blocked") :
 				known(row, "favorite") ? _("★ Favorite") :
 							 NULL;
 			int name_y = sub_line ? r.y + 11 : r.y + 19;
@@ -979,18 +951,15 @@ void ui_friends_draw(void)
 			}
 		}
 		if (!f.filtered->len)
-			ui_draw_label(
-				f.pending[LIST].tag ?
-					_("Loading friends…") :
-				f.search.value->len ?
-					_("No matching names loaded.") :
-				f.loaded ?
-					(f.directory == RECOMMENDED ?
-						 _("No friend recommendations.") :
-						 _("No friends to show.")) :
-					"",
-				(Rect){ rx + 2, f.list.y + 8, rw - 4, 55 }, 15,
-				450, MUTED, TRUE);
+			ui_draw_label(f.pending[LIST].tag ?
+					      _("Loading friends…") :
+				      f.search.value->len ?
+					      _("No matching names loaded.") :
+				      f.loaded ? _("No friends to show.") :
+						 "",
+				      (Rect){ rx + 2, f.list.y + 8, rw - 4,
+					      55 },
+				      15, 450, MUTED, TRUE);
 	} else if (f.page == FIND) {
 		/* Discord's Add Friend: title, hint, input with its button. */
 		int rx = x0 + 30, rw = MAX(160, pane - 60);
@@ -1062,21 +1031,6 @@ void ui_friends_draw(void)
 			ui_draw_label(original,
 				      (Rect){ x + 68, 128, content - 68, 25 },
 				      14, 450, MUTED, FALSE);
-		if (f.directory == RECOMMENDED) {
-			if (known(f.person, "canAdd")) {
-				f.submit = (Rect){ x, 170, 125, 36 };
-				button(f.submit,
-				       f.pending[ADD_RECOMMENDED].tag ?
-					       _("Adding…") :
-					       _("Add friend"),
-				       TRUE, SUBMIT);
-			}
-			if (f.note)
-				ui_draw_label(f.note,
-					      (Rect){ x, 233, content, 70 }, 14,
-					      450, MUTED, TRUE);
-			return;
-		}
 		if (f.confirming || f.confirming_delete) {
 			ui_draw_label(f.confirming_delete ?
 					      _("Delete this friend?") :
@@ -1159,6 +1113,11 @@ void ui_friends_draw(void)
 				      14, 500, INK, TRUE);
 			f.submit = (Rect){ x, top + actual + 67, 122, 36 };
 			button(f.submit, _("Copy link"), TRUE, SUBMIT);
+			f.refresh = (Rect){ x + 134, f.submit.y, 122, 36 };
+			button(f.refresh,
+			       f.pending[TICKET].tag ? _("Refreshing…") :
+						       _("Refresh QR"),
+			       FALSE, REFRESH_QR);
 		} else if (!f.pending[TICKET].tag) {
 			f.submit = (Rect){ x, 162, 92, 36 };
 			button(f.submit, _("Retry"), FALSE, SUBMIT);
@@ -1204,8 +1163,11 @@ static void press(enum friends_control c)
 	case ALL_PAGE:
 		roster(EVERYONE);
 		break;
-	case RECOMMEND_PAGE:
-		roster(RECOMMENDED);
+	case REFRESH_QR:
+		if (!f.pending[TICKET].tag) {
+			f.refresh_ticket = TRUE;
+			rpc(TICKET, NULL, NULL);
+		}
 		break;
 	case PROFILE_PAGE:
 		drop(&f.profile);
@@ -1339,7 +1301,6 @@ static void tab(gboolean back)
 	} else if (f.page == MANAGE) {
 		list[n++] = HIDDEN_PAGE;
 		list[n++] = BLOCKED_PAGE;
-		list[n++] = RECOMMEND_PAGE;
 		list[n++] = PROFILE_PAGE;
 	} else if (f.page == PROFILE) {
 		if (f.profile) {
@@ -1351,10 +1312,7 @@ static void tab(gboolean back)
 		list[n++] = FIELD;
 		list[n++] = SAVE_NAME;
 	} else if (f.page == DETAILS) {
-		if (f.directory == RECOMMENDED) {
-			if (f.submit.w)
-				list[n++] = SUBMIT;
-		} else if (f.confirming || f.confirming_delete) {
+		if (f.confirming || f.confirming_delete) {
 			list[n++] = CANCEL;
 			list[n++] = CONFIRM;
 		} else {
@@ -1376,8 +1334,11 @@ static void tab(gboolean back)
 		list[n++] = SCAN;
 		if (f.submit.w)
 			list[n++] = SUBMIT;
-	} else
+	} else {
 		list[n++] = SUBMIT;
+		if (f.page == INVITE && f.refresh.w)
+			list[n++] = REFRESH_QR;
+	}
 	guint i = 0;
 
 	while (i < n && list[i] != f.focus)
@@ -1515,8 +1476,8 @@ gboolean ui_friends_event(SDL_Event *e)
 			page(INVITE);
 		else if (hit(f.manage, x, y))
 			press(MANAGE_PAGE);
-		else if (hit(f.recommendations, x, y))
-			press(RECOMMEND_PAGE);
+		else if (hit(f.refresh, x, y))
+			press(REFRESH_QR);
 		else if (hit(f.profile_button, x, y))
 			press(f.page == PROFILE ? EDIT_MY_NAME : PROFILE_PAGE);
 		else if (hit(f.hidden, x, y))

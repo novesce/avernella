@@ -144,7 +144,12 @@ enum ui_icon {
 	UI_ICON_GEAR,
 	UI_ICON_INBOX,
 	UI_ICON_CHECK,
-	UI_ICON_CLOSE
+	UI_ICON_CLOSE,
+	/* Media player controls */
+	UI_ICON_PLAY,
+	UI_ICON_PAUSE,
+	UI_ICON_VOLUME,
+	UI_ICON_MUTED
 };
 /* Overlay layers the profile module owns; popovers dim nothing behind. */
 enum {

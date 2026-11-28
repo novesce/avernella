@@ -5041,6 +5041,48 @@ void ui_draw_icon(Rect r, enum ui_icon icon, guint ink)
 		cairo_line_to(cr, x + 7, y + 17);
 		cairo_stroke(cr);
 		break;
+	case UI_ICON_PLAY:
+		cairo_new_path(cr);
+		cairo_move_to(cr, x + 7, y + 4.5);
+		cairo_line_to(cr, x + 19.5, y + 12);
+		cairo_line_to(cr, x + 7, y + 19.5);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+		break;
+	case UI_ICON_PAUSE:
+		cairo_new_path(cr);
+		cairo_rectangle(cr, x + 6.5, y + 5, 4, 14);
+		cairo_rectangle(cr, x + 13.5, y + 5, 4, 14);
+		cairo_fill(cr);
+		break;
+	case UI_ICON_VOLUME:
+	case UI_ICON_MUTED:
+		cairo_new_path(cr);
+		cairo_move_to(cr, x + 3, y + 9);
+		cairo_line_to(cr, x + 7, y + 9);
+		cairo_line_to(cr, x + 12, y + 4.5);
+		cairo_line_to(cr, x + 12, y + 19.5);
+		cairo_line_to(cr, x + 7, y + 15);
+		cairo_line_to(cr, x + 3, y + 15);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+		cairo_set_line_width(cr, 2);
+		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+		if (icon == UI_ICON_MUTED) {
+			cairo_move_to(cr, x + 15.5, y + 9);
+			cairo_line_to(cr, x + 21.5, y + 15);
+			cairo_move_to(cr, x + 21.5, y + 9);
+			cairo_line_to(cr, x + 15.5, y + 15);
+		} else {
+			cairo_arc(cr, x + 12, y + 12, 4.5, -G_PI / 3.5,
+				  G_PI / 3.5);
+			cairo_new_sub_path(cr);
+			cairo_arc(cr, x + 12, y + 12, 8.5, -G_PI / 3.5,
+				  G_PI / 3.5);
+		}
+		cairo_stroke(cr);
+		cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+		break;
 	case UI_ICON_OPENCHAT:
 		cairo_set_line_width(cr, 2.2);
 		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);

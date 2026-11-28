@@ -19,7 +19,7 @@ make build/test-liff            # build ตัวเดียว
 
 บางเทสต์ต้องใช้เครื่องมือเพิ่มตอนรัน
 
-- FFmpeg (`ffmpeg`, `ffprobe`) สำหรับ `test-video-record` และ `test-video-play`
+- FFmpeg (`ffmpeg`, `ffprobe`) สำหรับ `test-video-record`, `test-video-play`, `test-media-player` และกรณีวิดีโอของ `test-ui-image-overlay`
 - ไดรเวอร์วิดีโอ dummy ของ SDL สำหรับเทสต์ UI (เทสต์ตั้งค่าเอง)
 
 ## วิดีโอกลุ่มและการแชร์หน้าจอ
@@ -86,6 +86,7 @@ python3 tests/group_media_apk.py --execute-presentation-codec "/path/to/LINE-26.
 | `test-denoise` | `call_denoise.c` | RNNoise กับเสียงสังเคราะห์ |
 | `test-video-record` | `video_record.c` | อัดภาพและเสียงสังเคราะห์ ตรวจด้วย ffprobe การยกเลิก การเก็บกวาด |
 | `test-video-play` | `video_play.c` | การจัดการโปรเซสเล่นวิดีโอ |
+| `test-media-player` | `media_player.c` | การถอดรหัสด้วยซอฟต์แวร์เป็น I420 เสียง การหยุดชั่วคราว การเลื่อนตำแหน่ง จุดจบของคลิป การย่อเป็น 1920 × 1080 การหมุนภาพ และไฟล์เสีย |
 | `test-profile-image` | `profile_image.c` | การครอป การย่อ ความโปร่งใส ผลลัพธ์ JPEG |
 | `test-clipboard-paste` | `clipboard_paste.c` | การเตรียมรูปที่วาง |
 | `test-qr-scan` | `qr_scan.c` | การโหลด ZBar และการถอดรหัส (ห่อ `dlopen`) |
@@ -97,7 +98,7 @@ python3 tests/group_media_apk.py --execute-presentation-codec "/path/to/LINE-26.
 | `test-ui-emoji` | `ui_emoji.c` | โทเค็นในฉบับร่างและช่วงที่ส่งออก |
 | `test-ui-flex` | `ui_flex.c` | การจัดวาง Flex |
 | `test-ui-friends` | `ui_friends.c` | พฤติกรรมหน้าจอเพื่อน |
-| `test-ui-tray` | `ui_tray.c` | คุณสมบัติและเมนูของไอเทมใน tray การแยกโทเค็น การยืนยันก่อนออก และสิทธิ์ทำงานเบื้องหลังบนบัสทดสอบ |
+| `test-ui-tray` | `ui_tray.c` | คุณสมบัติและเมนูของไอเทมใน tray การแยกโทเค็น การออกโดยไม่มีกล่องยืนยัน และสิทธิ์ทำงานเบื้องหลัง (อนุญาต ปฏิเสธ ไม่มี portal) บนบัสทดสอบ |
 | `test-ui-notifications` | `ui_notifications.c` | การจัดการมาร์กอัปเมื่อเจ้าของบริการเปลี่ยน รวมถึงการทดสอบผ่านพร็อกซี D-Bus แบบกรองเมื่อมีให้ใช้ |
 | `test-ui-read` | `ui_read.c` | กฎการแจ้งอ่านใน `ui_private.h` |
 | `test-ui-theme` | `ui_theme.c` | การอ่านและสลับไฟล์ธีม |

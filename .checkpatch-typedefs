@@ -64,6 +64,7 @@ LineAudio\b
 LineSecret\b
 LineSecretBytes\b
 LineStickers\b
+LinePlayer\b
 LineVideoPlayback\b
 OpusDecoder\b
 OpusEncoder\b

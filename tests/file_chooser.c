@@ -10,6 +10,9 @@ static const char portal_xml[] =
 	"<node><interface name='org.freedesktop.portal.FileChooser'>"
 	"<method name='OpenFile'><arg type='s' direction='in'/>"
 	"<arg type='s' direction='in'/><arg type='a{sv}' direction='in'/>"
+	"<arg type='o' direction='out'/></method>"
+	"<method name='SaveFile'><arg type='s' direction='in'/>"
+	"<arg type='s' direction='in'/><arg type='a{sv}' direction='in'/>"
 	"<arg type='o' direction='out'/></method></interface>"
 	"<interface name='" REQUEST
 	"'><method name='Close'/></interface></node>";
@@ -21,6 +24,8 @@ enum scenario {
 	APP_CANCEL,
 	REJECT_REMOTE,
 	REJECT_MULTIPLE,
+	SAVE_DOCUMENT,
+	NO_PORTAL,
 };
 
 struct fixture {
@@ -42,8 +47,14 @@ static gpointer choose(gpointer data)
 				     "x11:17ac0";
 	const char *images = f->scenario == SELECT_LOCAL ? "Photos" : NULL;
 
-	f->path = line_choose_file(parent, "Choose attachment", images,
-				   f->cancel, &f->error);
+	if (f->scenario == SAVE_DOCUMENT)
+		f->path = line_choose_save_file("wayland:test_export",
+						"Save attachment",
+						"Clip #1.mp4", f->cancel,
+						&f->error);
+	else
+		f->path = line_choose_file(parent, "Choose attachment", images,
+					   f->cancel, &f->error);
 	g_atomic_int_set(&f->done, TRUE);
 	return NULL;
 }
@@ -88,12 +99,22 @@ static void open_file(GDBusConnection *bus, const char *sender,
 
 	(void)path;
 	(void)interface;
-	g_assert_cmpstr(method, ==, "OpenFile");
+	gboolean save = f->scenario == SAVE_DOCUMENT;
+	const char *name = NULL;
+
+	g_assert_cmpstr(method, ==, save ? "SaveFile" : "OpenFile");
 	g_variant_get(params, "(&s&s@a{sv})", &parent, &title, &options);
-	g_assert_cmpstr(title, ==, "Choose attachment");
+	g_assert_cmpstr(title, ==,
+			save ? "Save attachment" : "Choose attachment");
 	g_assert_cmpstr(parent, ==,
-			f->scenario == SELECT_DOCUMENT ? "wayland:test_export" :
-							 "x11:17ac0");
+			f->scenario == SELECT_DOCUMENT || save ?
+				"wayland:test_export" :
+				"x11:17ac0");
+	/* SaveFile proposes the attachment's name; OpenFile has none. */
+	g_assert_true(g_variant_lookup(options, "current_name", "&s", &name) ==
+		      save);
+	if (save)
+		g_assert_cmpstr(name, ==, "Clip #1.mp4");
 	g_assert_true(g_variant_lookup(options, "modal", "b", &modal));
 	g_assert_true(modal);
 	g_assert_true(g_variant_lookup(options, "handle_token", "&s", &token));
@@ -129,6 +150,8 @@ static void open_file(GDBusConnection *bus, const char *sender,
 
 	if (f->scenario == SELECT_DOCUMENT)
 		uri = "file:///run/user/1000/doc/0a17f2/Report%20%231.pdf";
+	else if (save)
+		uri = "file:///run/user/1000/doc/9b1c/Clip%20%231.mp4";
 	else if (f->scenario == REJECT_REMOTE)
 		uri = "file://other-host/tmp/test.txt";
 	GVariantBuilder files;
@@ -194,6 +217,15 @@ static void portal(gconstpointer scenario)
 		G_DBUS_CALL_FLAGS_NONE, 2000, NULL, &error);
 	g_assert_no_error(error);
 	g_assert_nonnull(name);
+	/* Without the portal's bus name the request fails at once. */
+	if (f.scenario == NO_PORTAL) {
+		g_autoptr(GVariant) released = g_dbus_connection_call_sync(
+			bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus", "ReleaseName",
+			g_variant_new("(s)", PORTAL), G_VARIANT_TYPE("(u)"),
+			G_DBUS_CALL_FLAGS_NONE, 2000, NULL, &error);
+		g_assert_no_error(error);
+	}
 	GThread *thread = g_thread_new("fixture-chooser", choose, &f);
 	gint64 end = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
 
@@ -216,6 +248,18 @@ static void portal(gconstpointer scenario)
 		g_assert_no_error(f.error);
 		g_assert_cmpstr(f.path, ==,
 				"/run/user/1000/doc/0a17f2/Report #1.pdf");
+		break;
+	case SAVE_DOCUMENT:
+		g_assert_no_error(f.error);
+		g_assert_cmpstr(f.path, ==,
+				"/run/user/1000/doc/9b1c/Clip #1.mp4");
+		break;
+	case NO_PORTAL:
+		/* Not a cancel: the UI falls back to its own dialog. */
+		g_assert_nonnull(f.error);
+		g_assert_false(g_error_matches(f.error, G_IO_ERROR,
+					       G_IO_ERROR_CANCELLED));
+		g_assert_null(f.path);
 		break;
 	case APP_CANCEL:
 		g_assert_true(f.closed);
@@ -260,6 +304,10 @@ int main(int argc, char **argv)
 			     GINT_TO_POINTER(APP_CANCEL), run);
 	g_test_add_data_func("/file-chooser/reject-remote",
 			     GINT_TO_POINTER(REJECT_REMOTE), run);
+	g_test_add_data_func("/file-chooser/save-to-document",
+			     GINT_TO_POINTER(SAVE_DOCUMENT), run);
+	g_test_add_data_func("/file-chooser/no-portal",
+			     GINT_TO_POINTER(NO_PORTAL), run);
 	g_test_add_data_func("/file-chooser/reject-multiple",
 			     GINT_TO_POINTER(REJECT_MULTIPLE), run);
 	return g_test_run();

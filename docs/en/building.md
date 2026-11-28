@@ -39,7 +39,8 @@ Optional pieces, each detected automatically:
 | ZBar | `libzbar.so.0` at run time, loaded by `dlopen` in [`qr_scan.c`](../../src/qr_scan.c) | **Read QR image** is unavailable. |
 | Hardware VP8 calls | FFmpeg development headers for `libavcodec` and `libavutil` (Ubuntu packages `libavcodec-dev libavutil-dev`, Arch package `ffmpeg`) | libvpx handles calls in software. Set `CALL_HWCODECS=0` to disable the FFmpeg call backends. The older `CALL_HWDECODE=0` switch also works. |
 | Jetson VP8 encoder | On AArch64 the build detects `gstreamer-app-1.0` and `gstreamer-video-1.0`. Jetson Nano and TX2 use the JetPack `nvvidconv` and `nvv4l2vp8enc` plugins. | The other encoders remain available. Set `CALL_VP8_JETSON=0` to omit the Jetson backend. |
-| FFmpeg | `ffmpeg`, `ffplay`, `ffprobe` executables | No camera video messages or video playback, and the recording tests fail. |
+| In-app video player | `libavformat`, `libavcodec`, `libavutil`, `libswscale`, `libswresample` (Ubuntu `libavformat-dev libswscale-dev libswresample-dev`, Arch `ffmpeg`) | Video attachments open in an `ffplay` window instead. Set `MEDIA_PLAYER=0` to build without the player. |
+| FFmpeg | `ffmpeg`, `ffplay`, `ffprobe` executables | No camera video messages, and the recording and player tests skip or fail. Without the libraries above, no video playback. |
 | XDG desktop portal | `xdg-desktop-portal` with a backend for your desktop | The attachment chooser, screenshots and screen sharing are unavailable. |
 
 On Arch Linux or CachyOS, the README lists the exact `pacman` commands. In short:
@@ -211,6 +212,8 @@ None are needed for normal use. They exist for debugging, tuning and testing.
 | `LINE_SHARE_WIDTH`, `LINE_SHARE_HEIGHT`, `LINE_SHARE_FPS`, `LINE_SHARE_KBPS` | Caps on screen-share capture and encoding |
 | `LINE_SHARE_TRANSPORT=presentation` | Sends a screen share as a native PDTP presentation instead of in the video stream (experimental) |
 | `LINE_DISABLE_TRAY=1` | Closing the window quits instead of hiding to the tray |
+| `LINE_VIDEO_HWDEC=0` | The video player decodes in software instead of VA-API or NVDEC |
+| `LINE_SAVE_DIALOG=builtin` | Saves through Avernella's own folder dialog instead of the desktop's |
 | `LINE_REDUCE_MOTION=1` | Turns off animation (overrides the desktop setting) |
 | `AVERNELLA_MAX_FPS=<n>` | Caps redraws, for example `30` on older machines |
 

@@ -214,16 +214,15 @@ static void setup(void)
 	      "{\"friends\":[{\"name\":\"Mina\",\"id\":\"u1\"}],\"next\":\"page2\"}");
 }
 
-/* Header tabs at 402 px: Back, All…Suggested, then Profile, QR and Add wrap. */
+/* Header tabs at 402 px: Back, All…QR, then Add and Memo wrap. */
 enum {
 	TAB_ROW1 = 20,
 	TAB_ROW2 = 52,
 	TAB_HIDDEN = 140,
 	TAB_BLOCKED = 210,
-	TAB_SUGGESTED = 290,
-	TAB_PROFILE = 36,
-	TAB_QR = 90,
-	TAB_ADD = 140
+	TAB_PROFILE = 282,
+	TAB_QR = 336,
+	TAB_ADD = 34
 };
 
 static void lookup_add(void)
@@ -304,8 +303,23 @@ static void qr_lookup(void)
 	g_assert_cmpstr(ui_string(params, "query", ""), ==,
 			"https://line.me/ti/p/test");
 	key(SDLK_ESCAPE);
-	click(TAB_QR, TAB_ROW2, SDL_BUTTON_LEFT);
+	click(TAB_QR, TAB_ROW1, SDL_BUTTON_LEFT);
+	g_assert_cmpstr(method, ==, "friendInvite");
+	g_assert_null(ui_field(params, "refresh"));
 	reply("friendInvite", "{\"url\":\"https://line.me/ti/p/test\"}");
+	/* Copy link has focus; Refresh QR follows it and asks for a new one. */
+	key(SDLK_TAB);
+	key(SDLK_RETURN);
+	g_assert_cmpstr(method, ==, "friendInvite");
+	g_assert_true(json_object_get_boolean(ui_field(params, "refresh")));
+	before = calls;
+	key(SDLK_RETURN);
+	g_assert_cmpuint(calls, ==, before);
+	reply("friendInvite", "{\"url\":\"https://line.me/ti/p/fresh\"}");
+	key(SDLK_RETURN);
+	g_assert_cmpuint(calls, ==, before + 1);
+	g_assert_true(json_object_get_boolean(ui_field(params, "refresh")));
+	reply("friendInvite", "{\"url\":\"https://line.me/ti/p/again\"}");
 }
 
 static void managed_profiles(void)
@@ -362,11 +376,11 @@ static void managed_profiles(void)
 	g_assert_true(json_object_get_boolean(ui_field(params, "hidden")));
 }
 
-static void manage_self_and_recommendations(void)
+static void manage_self_profile(void)
 {
 	setup();
 	ui.self_id = "self";
-	click(TAB_PROFILE, TAB_ROW2, SDL_BUTTON_LEFT);
+	click(TAB_PROFILE, TAB_ROW1, SDL_BUTTON_LEFT);
 	reply("myProfile",
 	      "{\"id\":\"self\",\"name\":\"Me\",\"status\":\"hi\"}");
 	click(65, 188, SDL_BUTTON_LEFT);
@@ -392,23 +406,10 @@ static void manage_self_and_recommendations(void)
 	g_assert_null(ui_field(params, "name"));
 	reply("updateMyProfile",
 	      "{\"id\":\"self\",\"name\":\"Me2\",\"status\":\"\"}");
-	click(TAB_SUGGESTED, TAB_ROW1, SDL_BUTTON_LEFT);
-	g_assert_cmpstr(ui_string(params, "view", ""), ==, "recommendations");
-	reply("friends",
-	      "{\"friends\":[{\"id\":\"r\",\"name\":\"Ari\",\"recommended\":true,\"canAdd\":true}]}");
+	/* Suggestions are gone: getContactsV3 is never requested. */
 	before = calls;
-	click(65, 180, SDL_BUTTON_LEFT); /* the first suggestion row */
+	ui_friends_show_view(3);
 	g_assert_cmpuint(calls, ==, before);
-	click(65, 187, SDL_BUTTON_LEFT);
-	g_assert_cmpstr(method, ==, "addRecommendation");
-	g_assert_cmpstr(ui_string(params, "id", ""), ==, "r");
-	click(65, 187, SDL_BUTTON_LEFT);
-	g_assert_cmpuint(calls, ==, before + 1);
-	reply("addRecommendation",
-	      "{\"id\":\"r\",\"name\":\"Ari\",\"friend\":true}");
-	g_assert_cmpstr(method, ==, "friends");
-	g_assert_cmpstr(ui_string(params, "view", ""), ==, "recommendations");
-	reply("friends", "{\"friends\":[]}");
 	ui.self_id = NULL;
 	g_clear_pointer(&ui.name, g_free);
 }
@@ -422,8 +423,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/ui-friends/personal-qr", qr_lookup);
 	g_test_add_func("/ui-friends/manage-hide-block-confirm-restore",
 			managed_profiles);
-	g_test_add_func("/ui-friends/own-profile-and-recommendations",
-			manage_self_and_recommendations);
+	g_test_add_func("/ui-friends/own-profile", manage_self_profile);
 	int rc = g_test_run();
 
 	ui_friends_reset();

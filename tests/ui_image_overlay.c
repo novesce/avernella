@@ -2,6 +2,7 @@
 #include "ui_gpu.h"
 #include "ui_motion.h"
 #include "ui_private.h"
+#include "media_player_config.h"
 #include <fcntl.h>
 #include <glib/gstdio.h>
 #include <string.h>
@@ -9,7 +10,7 @@
 #include <unistd.h>
 
 static char *picture_id;
-static guint picture_tag;
+static guint picture_tag, video_tag;
 
 void __wrap_ui_rpc(const char *method, Json *params, guint tag)
 {
@@ -18,6 +19,8 @@ void __wrap_ui_rpc(const char *method, Json *params, guint tag)
 		picture_id = g_strdup(ui_string(params, "id", NULL));
 		picture_tag = tag;
 	}
+	if (!strcmp(method, "openVideo") && tag)
+		video_tag = tag;
 	json_object_put(params);
 }
 
@@ -102,13 +105,13 @@ static void pass_picture(void)
 	json_object_put(params);
 }
 
-static void open_first_photo(void)
+static void open_row(const char *id)
 {
 	for (int y = ui.conversation.y; y < ui.composer.y; y += 4) {
 		for (int x = ui.conversation.x; x < ui.width; x += 4) {
 			Json *row = ui_row_at(x, y);
 
-			if (!strcmp(ui_string(row, "id", ""), "1")) {
+			if (!strcmp(ui_string(row, "id", ""), id)) {
 				button(SDL_MOUSEBUTTONDOWN, x, y);
 				return;
 			}
@@ -117,12 +120,17 @@ static void open_first_photo(void)
 	g_assert_not_reached();
 }
 
+static void open_first_photo(void)
+{
+	open_row("1");
+}
+
 static SDL_Surface *canvas(void)
 {
 	return ui_gpu_active() ? ui.buffer : SDL_GetWindowSurface(ui.window);
 }
 
-static void viewer(void)
+static void start_fixture(void)
 {
 	const char *driver = g_getenv("AVERNELLA_TEST_VIEWER_VULKAN");
 
@@ -149,6 +157,30 @@ static void viewer(void)
 	json_object_array_add(ui.history, message("1", "photo"));
 	json_object_array_add(ui.history, message("2", "text"));
 	json_object_array_add(ui.history, message("3", "photo"));
+}
+
+static void stop_fixture(void)
+{
+	ui_media_shutdown();
+	ui_draw_shutdown();
+	ui_motion_shutdown();
+	g_clear_pointer(&ui.selected, g_free);
+	g_clear_pointer(&ui.name, g_free);
+	g_clear_pointer(&ui.notice, g_free);
+	g_clear_pointer(&picture_id, g_free);
+	g_string_free(ui.message.value, TRUE);
+	g_string_free(ui.search.value, TRUE);
+	g_hash_table_unref(ui.sending);
+	g_array_unref(ui.visible);
+	json_object_put(ui.chats);
+	json_object_put(ui.history);
+	SDL_DestroyWindow(ui.window);
+	SDL_Quit();
+}
+
+static void viewer(void)
+{
+	start_fixture();
 	ui_draw();
 	open_first_photo();
 	g_assert_true(ui_media_image_viewer());
@@ -187,23 +219,116 @@ static void viewer(void)
 	open_first_photo();
 	key(SDLK_ESCAPE);
 	g_assert_false(ui_media_image_viewer());
-
-	ui_media_shutdown();
-	ui_draw_shutdown();
-	ui_motion_shutdown();
-	g_free(ui.selected);
-	g_free(ui.name);
-	g_free(ui.notice);
-	g_free(picture_id);
-	g_string_free(ui.message.value, TRUE);
-	g_string_free(ui.search.value, TRUE);
-	g_hash_table_unref(ui.sending);
-	g_array_unref(ui.visible);
-	json_object_put(ui.chats);
-	json_object_put(ui.history);
-	SDL_DestroyWindow(ui.window);
-	SDL_Quit();
+	stop_fixture();
 }
+
+#if LINE_MEDIA_PLAYER
+/* Share of sampled pixels in r that are not black. */
+static double lit(SDL_Surface *surface, Rect r)
+{
+	guint lit = 0, total = 0;
+
+	for (int y = r.y + 4; y < r.y + r.h - 4; y += 9) {
+		for (int x = r.x + 4; x < r.x + r.w - 4; x += 9) {
+			guint8 red, gr, blue;
+			guint32 pixel;
+			const guint8 *src = (guint8 *)surface->pixels +
+					    y * surface->pitch + x * 4;
+
+			memcpy(&pixel, src, sizeof(pixel));
+			SDL_GetRGB(pixel, surface->format, &red, &gr, &blue);
+			lit += MAX(red, MAX(gr, blue)) > 40;
+			total++;
+		}
+	}
+	return total ? lit / (double)total : 0;
+}
+
+static void pump(gint64 ms, gboolean (*done)(void))
+{
+	const gint64 until = g_get_monotonic_time() + ms * 1000;
+
+	do {
+		SDL_Event event;
+
+		if (SDL_WaitEventTimeout(&event, 50))
+			ui_media_event(&event);
+		ui_draw();
+	} while (!(done && done()) && g_get_monotonic_time() < until);
+}
+
+static gboolean picture_shown(void)
+{
+	/* The middle of the 800 x 500 window lies inside the picture. */
+	return lit(canvas(), (Rect){ 250, 150, 300, 160 }) > 0.5;
+}
+
+static void video_player(void)
+{
+	g_autofree char *ffmpeg = g_find_program_in_path("ffmpeg");
+
+	if (!ffmpeg) {
+		g_test_skip("ffmpeg is not installed");
+		return;
+	}
+	g_autofree char *dir = g_dir_make_tmp("avernella-video-XXXXXX", NULL);
+	g_autofree char *clip = g_build_filename(dir, "clip.mp4", NULL);
+	static const char *const options[] = {
+		"-loglevel", "error",
+		"-f",	     "lavfi",
+		"-i",	     "testsrc2=size=320x180:rate=25:duration=3",
+		"-c:v",	     "mpeg4"
+	};
+	g_autoptr(GPtrArray) argv = g_ptr_array_new();
+
+	g_ptr_array_add(argv, ffmpeg);
+	for (gsize i = 0; i < G_N_ELEMENTS(options); i++)
+		g_ptr_array_add(argv, (gpointer)options[i]);
+	g_ptr_array_add(argv, clip);
+	g_ptr_array_add(argv, NULL);
+	gint status = 0;
+
+	g_assert_true(g_spawn_sync(NULL, (char **)argv->pdata, NULL,
+				   G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL,
+				   &status, NULL));
+	g_assert_true(g_spawn_check_wait_status(status, NULL));
+	g_setenv("SDL_AUDIODRIVER", "dummy", TRUE);
+	g_setenv("LINE_VIDEO_HWDEC", "0", TRUE);
+	start_fixture();
+	json_object_put(ui.history);
+	ui.history = json_object_new_array();
+	json_object_array_add(ui.history, message("4", "video"));
+	ui_draw();
+	open_row("4");
+	g_assert_cmpuint(video_tag, !=, 0);
+
+	/* The worker passes a read-only descriptor to the whole clip. */
+	Json *params = message("4", "video");
+	Json *result = json_object_new_object();
+	int fd = open(clip, O_RDONLY | O_CLOEXEC);
+
+	g_assert_cmpint(fd, >=, 0);
+	json_object_object_add(params, "chat",
+			       json_object_new_string(ui.selected));
+	json_object_object_add(result, "fd", json_object_new_int(fd));
+	ui_media_reply("openVideo", params, video_tag, result, NULL);
+	json_object_put(result);
+	json_object_put(params);
+	g_assert_cmpint(ui_media_layer(), !=, 0);
+
+	/* Software decoding reaches the Cairo canvas: no black viewport. */
+	pump(4000, picture_shown);
+	if (!ui_gpu_active())
+		g_assert_true(picture_shown());
+	key(SDLK_SPACE);
+	pump(100, NULL);
+	key(SDLK_ESCAPE);
+	g_assert_cmpint(ui_media_layer(), ==, 0);
+	stop_fixture();
+	g_assert_cmpint(g_remove(clip), ==, 0);
+	g_assert_cmpint(g_rmdir(dir), ==, 0);
+}
+#endif
 
 static void sticker_sound_policy(void)
 {
@@ -258,6 +383,9 @@ int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/image-overlay/interaction", viewer);
+#if LINE_MEDIA_PLAYER
+	g_test_add_func("/image-overlay/video-player", video_player);
+#endif
 	g_test_add_func("/image-overlay/sticker-sound-policy",
 			sticker_sound_policy);
 	return g_test_run();

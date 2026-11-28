@@ -61,7 +61,7 @@ It never opens a connection to LINE's RPC servers. Everything it needs from LINE
 | `line-tray` | [`ui_tray.c`](../../src/ui_tray.c) | Runs the StatusNotifierItem D-Bus service |
 | `line-notify` | [`ui_notifications.c`](../../src/ui_notifications.c) | Sends one desktop notification |
 | `line-screenshot` | `ui_media_screenshot()` | Waits for the screenshot portal |
-| `line-player` | [`video_play.c`](../../src/video_play.c) | Watches an `ffplay` child process |
+| `line-player`, `line-player-clock` | [`media_player.c`](../../src/media_player.c) | Demux and decode a video attachment; show each picture on time. Without the FFmpeg libraries, `line-player` in [`video_play.c`](../../src/video_play.c) watches an `ffplay` child process instead |
 | `camera-recorder` | [`video_record.c`](../../src/video_record.c) | Watches an `ffmpeg` recording |
 
 Helper threads never touch interface state. They hand results back by pushing an SDL user event, and the main thread applies them.

@@ -61,7 +61,7 @@ seccomp ของ Key Vault จำกัดการสื่อสารไว�
 | `line-tray` | [`ui_tray.c`](../../src/ui_tray.c) | รันบริการ D-Bus ของ StatusNotifierItem |
 | `line-notify` | [`ui_notifications.c`](../../src/ui_notifications.c) | ส่งการแจ้งเตือนบนเดสก์ท็อปหนึ่งครั้ง |
 | `line-screenshot` | `ui_media_screenshot()` | รอ portal จับภาพหน้าจอ |
-| `line-player` | [`video_play.c`](../../src/video_play.c) | เฝ้าโปรเซสลูก `ffplay` |
+| `line-player`, `line-player-clock` | [`media_player.c`](../../src/media_player.c) | แยกสตรีมและถอดรหัสวิดีโอที่แนบมา และแสดงแต่ละภาพตรงเวลา บิลด์ที่ไม่มีไลบรารี FFmpeg ใช้ `line-player` ใน [`video_play.c`](../../src/video_play.c) เฝ้าโปรเซสลูก `ffplay` แทน |
 | `camera-recorder` | [`video_record.c`](../../src/video_record.c) | เฝ้าการอัดด้วย `ffmpeg` |
 
 เธรดช่วยเหล่านี้ไม่แตะสถานะของส่วนติดต่อ แต่ส่งผลกลับด้วย SDL user event แล้วเธรดหลักเป็นผู้นำไปใช้

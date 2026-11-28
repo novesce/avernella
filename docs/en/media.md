@@ -65,7 +65,7 @@ Video posters share the video's MAC key. A poster whose ciphertext is a multiple
 
 Uploading doesn't give anyone access. Recipients can find and decrypt the object only after `sendMessage` delivers its location and key.
 
-File cards show the attachment name and the size provided by LINE. Select **Save attachment** to choose where to write it. Use **Send as file** in the preview to send a photo or clip in its original format as a general attachment. Other documents and archives go through that route automatically.
+File cards show the attachment name and the size provided by LINE. Select **Save attachment** to choose where to write it in the desktop's save dialog. Use **Send as file** in the preview to send a photo or clip in its original format as a general attachment. Other documents and archives go through that route automatically.
 
 ### Downloading
 
@@ -90,7 +90,7 @@ Downloaded bytes reach the UI as a [media lease](architecture.md#large-data-medi
 | ------ | ------- |
 | `photo` | A full image (or a sticker picture, for sticker messages) |
 | `videoPoster` | A video's preview picture |
-| `openVideo` | The whole video, for `ffplay` |
+| `openVideo` | The whole video, for the in-app player |
 | `saveFile` | Writes the attachment to a path the user chose, atomically (`line_save_media()`) |
 
 ### Full-window photo viewer

@@ -30,6 +30,11 @@
 #include "media.h"
 #include "media_io.h"
 #include "video_play.h"
+#include "media_player_config.h"
+#if LINE_MEDIA_PLAYER
+#include "media_player.h"
+#endif
+#include <math.h>
 #include "video_record.h"
 #include <SDL_syswm.h>
 #include <errno.h>
@@ -191,6 +196,20 @@ static struct {
 	GSubprocess *audio_clip;
 	guint play_event, play_serial, play_overlay;
 	gboolean play_review;
+#if LINE_MEDIA_PLAYER
+	LinePlayer *player;
+	struct call_picture player_frame;
+	GBytes *player_pixels;
+	uint64_t player_seen;
+	guint player_event;
+	gint player_posted;
+	int player_drag, player_tick; /* drag: 1 seek bar, 2 volume */
+	double player_quiet, player_scrub; /* quiet: 1 - volume */
+	gboolean player_muted;
+	gint64 player_seeked;
+	Rect player_play, player_bar, player_mute, player_volume, player_close,
+		player_save, player_video;
+#endif
 	char *recorded, *call_error, *call_note;
 	enum line_media_reception reception;
 	GHashTable *uploads;
@@ -200,6 +219,8 @@ static struct {
 	char *chat, *id, *path, *title, *note, *directory, *call_chat,
 		*call_name, *call_state, *call_video_peer, *reply_text;
 	gboolean avatar_pick, save_replace;
+	/* Saving through the desktop's SaveFile dialog, not the picker. */
+	gboolean desktop_save;
 	gboolean friend_qr, save, photo, as_file, working, thumb_busy, muted,
 		can_mute, copying, sticker;
 	Editor edit;
@@ -238,6 +259,17 @@ static struct {
 	Json *row, *call_participants;
 } m;
 
+/* Presenters re-upload a video slot when its generation changes. */
+static uint64_t picture_generation;
+static gboolean player_visible(void);
+static void stop_player(void);
+#if LINE_MEDIA_PLAYER
+static gboolean play_in_app(int fd, gboolean review);
+static gboolean player_input(SDL_Event *e);
+static void player_update(void);
+static void draw_player(void);
+#endif
+
 static gboolean has_picture(const struct call_picture *picture)
 {
 	return picture && (picture->pixels || picture->dmabuf);
@@ -267,6 +299,9 @@ void ui_media_reset_renderer(void)
 	reset_picture(&m.call_frame);
 	reset_picture(&m.self_frame);
 	reset_picture(&m.share_frame);
+#if LINE_MEDIA_PLAYER
+	reset_picture(&m.player_frame);
+#endif
 }
 
 static void clear_picture(struct call_picture *picture)
@@ -536,6 +571,8 @@ static void decoded_free(struct decode_job *job)
 
 static void sync_call_preview(void);
 
+static void cancel_attachment(void);
+
 static void clear_overlay(enum media_mode next)
 {
 	if (next != CALL)
@@ -549,7 +586,10 @@ static void clear_overlay(enum media_mode next)
 	m.serial++;
 	m.mode = next;
 	sync_call_preview();
-	m.friend_qr = m.avatar_pick = FALSE;
+	if (m.desktop_save)
+		cancel_attachment();
+	stop_player();
+	m.friend_qr = m.avatar_pick = m.desktop_save = FALSE;
 	if (m.paste)
 		g_unlink(m.paste);
 	g_clear_pointer(&m.paste, g_free);
@@ -1381,6 +1421,7 @@ void ui_media_reset(void)
 	clear_overlay(CLOSED);
 	ui_profile_reset();
 	stop_audio_clip();
+	stop_player();
 	g_clear_pointer(&m.playback, line_video_play_free);
 	if (m.uploads)
 		g_hash_table_remove_all(m.uploads);
@@ -1438,6 +1479,7 @@ static void free_clip_event(struct clip_event *clip)
 	g_free(clip);
 }
 
+#if !LINE_MEDIA_PLAYER
 static void clip_finished(const char *error, gpointer opaque)
 {
 	struct clip_event *clip = g_new(struct clip_event, 1);
@@ -1451,9 +1493,14 @@ static void clip_finished(const char *error, gpointer opaque)
 		free_clip_event(clip);
 }
 
+#endif
+
 /* The player owns fd from this point, including when it fails to start. */
 static gboolean play_clip(int fd, gboolean review)
 {
+#if LINE_MEDIA_PLAYER
+	return play_in_app(fd, review);
+#else
 	if (!m.play_event)
 		m.play_event = SDL_RegisterEvents(1);
 	if (m.play_event == (Uint32)-1) {
@@ -1480,6 +1527,7 @@ static gboolean play_clip(int fd, gboolean review)
 	}
 	set(&m.note, NULL);
 	return TRUE;
+#endif
 }
 
 struct screenshot_event {
@@ -2060,10 +2108,10 @@ static void prepare_attachment(const char *path)
 }
 
 struct attachment_choice {
-	char *parent, *title, *images, *path;
+	char *parent, *title, *images, *name, *path;
 	GCancellable *cancel;
-	guint event, epoch;
-	gboolean failed;
+	guint event, epoch, serial;
+	gboolean save, failed;
 };
 
 static struct {
@@ -2079,6 +2127,7 @@ static void free_attachment_choice(struct attachment_choice *choice)
 	g_free(choice->parent);
 	g_free(choice->title);
 	g_free(choice->images);
+	g_free(choice->name);
 	g_free(choice->path);
 	g_free(choice);
 }
@@ -2088,8 +2137,15 @@ static gpointer choose_attachment(gpointer data)
 	struct attachment_choice *choice = data;
 	g_autoptr(GError) error = NULL;
 
-	choice->path = line_choose_file(choice->parent, choice->title,
-					choice->images, choice->cancel, &error);
+	if (choice->save)
+		choice->path = line_choose_save_file(choice->parent,
+						     choice->title,
+						     choice->name,
+						     choice->cancel, &error);
+	else
+		choice->path = line_choose_file(choice->parent, choice->title,
+						choice->images, choice->cancel,
+						&error);
 	choice->failed =
 		!choice->path &&
 		!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
@@ -2102,23 +2158,26 @@ static gpointer choose_attachment(gpointer data)
 	return SDL_PushEvent(&e) == 1 ? NULL : choice;
 }
 
-static void open_attachment(void)
+/* save_name selects SaveFile with that proposed name, else OpenFile. */
+static gboolean start_chooser(const char *save_name)
 {
-	if (chooser.thread || !ui.selected)
-		return;
+	if (chooser.thread)
+		return FALSE;
 	if (!chooser.event)
 		chooser.event = SDL_RegisterEvents(1);
-	if (chooser.event == (Uint32)-1) {
-		ui_status(_("Could not open this attachment."));
-		return;
-	}
+	if (chooser.event == (Uint32)-1)
+		return FALSE;
 	struct attachment_choice *choice = g_new0(struct attachment_choice, 1);
 
 	choice->cancel = g_cancellable_new();
 	choice->event = chooser.event;
 	choice->epoch = m.epoch;
-	choice->title = g_strdup(_("Choose an attachment"));
-	if (!ui.files)
+	choice->serial = m.serial;
+	choice->save = save_name != NULL;
+	choice->name = g_strdup(save_name);
+	choice->title = g_strdup(save_name ? _("Save attachment") :
+					     _("Choose an attachment"));
+	if (!save_name && !ui.files)
 		choice->images = g_strdup(_("Photo"));
 	chooser.parent = ui_window_export(ui.window, &choice->parent);
 	chooser.cancel = g_object_ref(choice->cancel);
@@ -2128,8 +2187,17 @@ static void open_attachment(void)
 		g_clear_pointer(&chooser.parent, ui_window_unexport);
 		g_clear_object(&chooser.cancel);
 		free_attachment_choice(choice);
-		ui_status(_("Could not open this attachment."));
+		return FALSE;
 	}
+	return TRUE;
+}
+
+static void open_attachment(void)
+{
+	if (chooser.thread || !ui.selected)
+		return;
+	if (!start_chooser(NULL))
+		ui_status(_("Could not open this attachment."));
 }
 
 static void join_attachment(void)
@@ -2164,6 +2232,29 @@ static void stop_attachment(void)
 	}
 }
 
+static void open_directory_picker(void);
+static void save_to(gboolean overwrite);
+
+static void desktop_saved(struct attachment_choice *choice)
+{
+	if (!m.desktop_save || m.mode != PICK || !m.save ||
+	    choice->epoch != m.epoch || choice->serial != m.serial)
+		return;
+	if (choice->path) {
+		set(&m.path, choice->path);
+		/* The desktop dialog already asked before replacing a file. */
+		save_to(TRUE);
+	} else if (choice->failed) {
+		/* No usable portal: fall back to Avernella's own dialog. */
+		m.desktop_save = FALSE;
+		open_directory_picker();
+		set(&m.note, _("The desktop save dialog is not available."));
+	} else {
+		close_overlay();
+	}
+	ui.dirty = TRUE;
+}
+
 static gboolean attachment_event(const SDL_Event *e)
 {
 	if (!chooser.event || e->type != chooser.event)
@@ -2171,8 +2262,10 @@ static gboolean attachment_event(const SDL_Event *e)
 	struct attachment_choice *choice = e->user.data1;
 
 	join_attachment();
-	if (ui.connected && ui.selected && choice->epoch == m.epoch &&
-	    (ui.photos || ui.files) && !ui_media_layer()) {
+	if (choice->save)
+		desktop_saved(choice);
+	else if (ui.connected && ui.selected && choice->epoch == m.epoch &&
+		 (ui.photos || ui.files) && !ui_media_layer()) {
 		if (choice->path)
 			prepare_attachment(choice->path);
 		else if (choice->failed)
@@ -2338,6 +2431,24 @@ static void open_picker(gboolean save, Json *row, gboolean friend_qr)
 	begin(PICK, ui.selected, id, base);
 	m.save = save;
 	m.friend_qr = friend_qr;
+	set(&m.directory, dir);
+	/*
+	 * Saving asks the desktop through xdg-desktop-portal, which also works
+	 * inside Flatpak. Avernella's own dialog is the fallback.
+	 */
+	if (save && g_strcmp0(g_getenv("LINE_SAVE_DIALOG"), "builtin") &&
+	    start_chooser(base)) {
+		m.desktop_save = TRUE;
+		set(&m.note, _("Choose where to save in the desktop dialog."));
+		return;
+	}
+	open_directory_picker();
+}
+
+static void open_directory_picker(void)
+{
+	g_autofree char *dir = g_strdup(m.directory);
+
 	directory(dir);
 	SDL_StartTextInput();
 }
@@ -3196,9 +3307,7 @@ static void update_call_picture(int fd, int width, int height, int rotation,
 	picture->pixels = pixels;
 	picture->screen = screen;
 	picture->decoded_at = decoded_at;
-	static uint64_t generation;
-
-	picture->generation = ++generation;
+	picture->generation = ++picture_generation;
 	picture->size = size;
 	if (surface)
 		picture->frame = (struct line_camera_frame){ .width = width,
@@ -4111,6 +4220,12 @@ static void present_picture(struct call_picture *picture, double y_offset)
 
 void ui_media_present_video(double y_offset)
 {
+#if LINE_MEDIA_PLAYER
+	if (player_visible()) {
+		present_picture(&m.player_frame, y_offset);
+		return;
+	}
+#endif
 	if (m.mode != CALL ||
 	    !(m.video_call || m.peer_sharing || m.self_sharing))
 		return;
@@ -4121,6 +4236,33 @@ void ui_media_present_video(double y_offset)
 
 void ui_media_gpu_video(struct gpu_scene *scene, double y_offset)
 {
+#if LINE_MEDIA_PLAYER
+	if (player_visible()) {
+		const struct call_picture *pic = &m.player_frame;
+		const struct line_camera_frame *f = &pic->frame;
+		SDL_FRect r = pic->view;
+		float sx = (float)scene->width / ui.width,
+		      sy = (float)scene->height / ui.height;
+		gboolean side = f->rotation == 90 || f->rotation == 270;
+		float w = side ? r.h : r.w, h = side ? r.w : r.h;
+
+		if (!has_picture(pic) || r.w <= 0 || r.h <= 0)
+			return;
+		scene->video[0] = (struct gpu_video){
+			.width = f->width,
+			.height = f->height,
+			.rotation = f->rotation,
+			.generation = pic->generation,
+			.x = (r.x + (r.w - w) / 2) * sx,
+			.y = (r.y + (r.h - h) / 2 + y_offset) * sy,
+			.w = w * sx,
+			.h = h * sy,
+		};
+		memcpy(scene->video[0].plane, f->plane, sizeof(f->plane));
+		memcpy(scene->video[0].stride, f->stride, sizeof(f->stride));
+		return;
+	}
+#endif
 	if (m.mode != CALL ||
 	    !(m.video_call || m.peer_sharing || m.self_sharing))
 		return;
@@ -4268,7 +4410,7 @@ void ui_media_reply(const char *method, Json *p, guint tag, Json *result,
 				set(&m.note,
 				    error ? error :
 					    _("Could not open the downloaded video."));
-			else if (play_clip(fd, FALSE))
+			else if (play_clip(fd, FALSE) && !LINE_MEDIA_PLAYER)
 				close_overlay();
 		}
 		return;
@@ -4603,7 +4745,8 @@ static void primary(void)
 		return;
 	switch (m.mode) {
 	case PICK:
-		choose_path();
+		if (!m.desktop_save)
+			choose_path();
 		break;
 	case PREVIEW: {
 		if (m.photo && !m.image)
@@ -5153,6 +5296,8 @@ static gboolean handle_key(SDL_KeyboardEvent k)
 	/* Other keys reach the composer and chat list. */
 	if (call_stage_inline())
 		return FALSE;
+	if (m.mode == PICK && m.desktop_save)
+		return TRUE;
 	if (m.mode == PICK) {
 		if (code == SDLK_UP || code == SDLK_DOWN) {
 			if (m.entries && m.entries->len) {
@@ -5362,10 +5507,455 @@ static gboolean fullscreen_event(SDL_Event *e)
 	}
 }
 
+#if LINE_MEDIA_PLAYER
+/*
+ * The in-app player (media_player.c). It draws over the PLAY_VIDEO overlay,
+ * or over the attachment preview when reviewing a recorded clip.
+ */
+static gboolean player_visible(void)
+{
+	return m.player && m.play_overlay == m.serial &&
+	       (m.mode == PLAY_VIDEO || m.mode == PREVIEW);
+}
+
+static void clear_player_frame(void)
+{
+	reset_picture(&m.player_frame);
+	g_clear_pointer(&m.player_frame.surface, cairo_surface_destroy);
+	g_clear_pointer(&m.player_pixels, g_bytes_unref);
+	m.player_frame = (struct call_picture){ 0 };
+}
+
+static void stop_player(void)
+{
+	g_clear_pointer(&m.player, line_player_free);
+	clear_player_frame();
+	m.player_seen = 0;
+	m.player_drag = 0;
+	m.player_tick = -1;
+}
+
+static void player_wake(gpointer data)
+{
+	SDL_Event e = { 0 };
+
+	(void)data;
+	if (!g_atomic_int_compare_and_exchange(&m.player_posted, 0, 1))
+		return;
+	e.type = m.player_event;
+	if (SDL_PushEvent(&e) != 1)
+		g_atomic_int_set(&m.player_posted, 0);
+}
+
+static void apply_player_volume(void)
+{
+	if (m.player)
+		line_player_set_volume(m.player, 1 - m.player_quiet,
+				       m.player_muted);
+}
+
+static gboolean play_in_app(int fd, gboolean review)
+{
+	g_autoptr(GError) error = NULL;
+
+	if (!m.player_event)
+		m.player_event = SDL_RegisterEvents(1);
+	if (m.player_event == (Uint32)-1) {
+		close(fd);
+		set(&m.note, _("Could not start the video player."));
+		return FALSE;
+	}
+	stop_player();
+	m.player = line_player_open(fd, ui_gpu_device_vendor(), player_wake,
+				    NULL, &error);
+	if (!m.player) {
+		set(&m.note, error ? error->message :
+				     _("Could not start the video player."));
+		return FALSE;
+	}
+	m.play_review = review;
+	m.play_overlay = m.serial;
+	apply_player_volume();
+	set(&m.note, NULL);
+	SDL_StopTextInput();
+	ui.dirty = TRUE;
+	return TRUE;
+}
+
+static void close_player(void)
+{
+	stop_player();
+	if (m.mode == PLAY_VIDEO)
+		close_overlay();
+	ui.dirty = TRUE;
+}
+
+static void player_failed(const char *error)
+{
+	gboolean here = m.play_overlay == m.serial;
+
+	stop_player();
+	/* The player's messages have translations; _() keeps others as is. */
+	if (here && (m.mode == PLAY_VIDEO || m.mode == PREVIEW)) {
+		m.working = FALSE;
+		set(&m.note, _(error));
+	} else {
+		ui_status(_(error));
+	}
+	ui.dirty = TRUE;
+}
+
+static void player_update(void)
+{
+	struct line_player_status st;
+	struct line_player_picture pic;
+
+	if (!m.player)
+		return;
+	if (!player_visible()) {
+		stop_player();
+		return;
+	}
+	line_player_status(m.player, &st);
+	if (st.error) {
+		g_autofree char *error = st.error;
+
+		player_failed(error);
+		return;
+	}
+	gboolean fresh =
+		line_player_take_picture(m.player, m.player_seen, &pic);
+
+	if (fresh) {
+		struct call_picture *p = &m.player_frame;
+
+		if (p->frame.width != pic.width ||
+		    p->frame.height != pic.height ||
+		    p->frame.rotation != pic.rotation)
+			clear_player_frame();
+		g_clear_pointer(&m.player_pixels, g_bytes_unref);
+		m.player_pixels = pic.pixels;
+		m.player_seen = pic.serial;
+		p->pixels = (void *)g_bytes_get_data(pic.pixels, &p->size);
+		line_camera_i420_frame(&p->frame, p->pixels, pic.width,
+				       pic.height);
+		p->frame.rotation = pic.rotation;
+		p->generation = ++picture_generation;
+		p->upload = p->convert = TRUE;
+	}
+	/* Redraw the controls four times a second; pictures alone are cheap. */
+	int tick = (int)(st.position * 4) * 4 + st.paused * 2 + st.ended;
+
+	if (tick != m.player_tick || !m.player_frame.view.w) {
+		m.player_tick = tick;
+		ui.dirty = TRUE;
+	} else if (fresh) {
+		if (ui.renderer || ui_gpu_active())
+			ui.video_dirty = TRUE;
+		else
+			ui.dirty = TRUE;
+	}
+}
+
+static void format_time(char *out, gsize size, double seconds)
+{
+	int s = isfinite(seconds) && seconds > 0 ? (int)seconds : 0;
+
+	if (s >= 3600)
+		g_snprintf(out, size, "%d:%02d:%02d", s / 3600, s / 60 % 60,
+			   s % 60);
+	else
+		g_snprintf(out, size, "%d:%02d", s / 60, s % 60);
+}
+
+static double bar_fraction(Rect bar, int x)
+{
+	return bar.w > 0 ? CLAMP((double)(x - bar.x) / bar.w, 0, 1) : 0;
+}
+
+static void draw_track(Rect bar, double fraction, gboolean active)
+{
+	int fill = (int)lround(bar.w * CLAMP(fraction, 0, 1));
+	Rect track = { bar.x, bar.y + bar.h / 2 - 2, bar.w, 4 };
+
+	ui_draw_rounded(track, 2, UI_LINE);
+	ui_draw_rounded((Rect){ track.x, track.y, fill, 4 }, 2, UI_ACCENT);
+	ui_draw_rounded((Rect){ bar.x + fill - 6, bar.y + bar.h / 2 - 6, 12,
+				12 },
+			6, active ? UI_HEADING : UI_ACCENT);
+}
+
+static void control_button(Rect r, enum ui_icon icon)
+{
+	if (at(r, ui.hover_x, ui.hover_y))
+		ui_draw_rounded(r, 6, UI_HOVER);
+	ui_draw_icon(r, icon, UI_HEADING);
+}
+
+static void draw_player(void)
+{
+	struct line_player_status st;
+
+	line_player_status(m.player, &st);
+	g_free(st.error);
+	if (m.player_drag == 1)
+		st.position = m.player_scrub * st.duration;
+	int w = MIN(1100, ui.width - 24), h = MIN(760, ui.height - 24);
+	int x = (ui.width - w) / 2, y = (ui.height - h) / 2;
+	int bar_y = y + h - 52;
+
+	m.dialog = (Rect){ x, y, w, h };
+	m.items = m.up = m.primary = m.secondary = m.third = (Rect){ 0 };
+	ui_scrim();
+	ui_draw_box(m.dialog, UI_DIALOG);
+	m.player_close = (Rect){ x + w - 44, y + 10, 32, 32 };
+	control_button(m.player_close, UI_ICON_CLOSE);
+	m.player_save = (Rect){ 0 };
+	if (m.mode == PLAY_VIDEO && m.row) {
+		const char *save = _("Save video");
+		int sw = ui_text_width(save, 14, 600) + 32;
+
+		m.player_save =
+			(Rect){ m.player_close.x - sw - 10, y + 10, sw, 32 };
+		ui_draw_button(m.player_save, save, FALSE);
+	}
+	ui_draw_label(m.mode == PLAY_VIDEO ? _("Play video") : m.title,
+		      (Rect){ x + 16, y + 14,
+			      MAX(0, (m.player_save.w ? m.player_save.x :
+							m.player_close.x) -
+					     x - 28),
+			      28 },
+		      17, 700, UI_HEADING, FALSE);
+	m.player_video = (Rect){ x + 12, y + 52, w - 24, bar_y - y - 60 };
+	ui_draw_box(m.player_video, 0x000000);
+	if (has_picture(&m.player_frame))
+		draw_call_frame(&m.player_frame, m.player_video);
+	else if (!st.ready)
+		ui_draw_centered(_("Loading…"), m.player_video, 15, 500,
+				 UI_MUTED);
+	else if (!st.video)
+		ui_draw_centered(_("Audio only"), m.player_video, 15, 500,
+				 UI_MUTED);
+	/* Play, time, seek bar, then mute and volume. */
+	m.player_play = (Rect){ x + 12, bar_y + 6, 40, 40 };
+	control_button(m.player_play,
+		       st.paused || st.ended ? UI_ICON_PLAY : UI_ICON_PAUSE);
+	char now[24], total[24];
+
+	format_time(now, sizeof(now), st.position);
+	format_time(total, sizeof(total), st.duration);
+	g_autofree char *clock =
+		st.duration > 0 ? g_strdup_printf("%s / %s", now, total) :
+				  g_strdup(now);
+	int clock_w = ui_text_width(clock, 13, 500) + 8;
+
+	ui_draw_label(clock, (Rect){ x + 60, bar_y + 17, clock_w, 20 }, 13, 500,
+		      UI_MUTED, FALSE);
+	int volume_w = MIN(96, w / 8);
+
+	m.player_volume =
+		(Rect){ x + w - 16 - volume_w, bar_y + 10, volume_w, 32 };
+	m.player_mute = (Rect){ m.player_volume.x - 44, bar_y + 8, 36, 36 };
+	control_button(m.player_mute, m.player_muted || m.player_quiet >= 1 ?
+					      UI_ICON_MUTED :
+					      UI_ICON_VOLUME);
+	draw_track(m.player_volume, m.player_muted ? 0 : 1 - m.player_quiet,
+		   m.player_drag == 2);
+	int seek_x = x + 60 + clock_w + 12;
+
+	m.player_bar = (Rect){ seek_x, bar_y + 10,
+			       MAX(0, m.player_mute.x - 16 - seek_x), 32 };
+	if (st.duration > 0)
+		draw_track(m.player_bar, st.position / st.duration,
+			   m.player_drag == 1);
+	else
+		m.player_bar = (Rect){ 0 };
+}
+
+static void player_toggle(void)
+{
+	struct line_player_status st;
+
+	line_player_status(m.player, &st);
+	g_free(st.error);
+	line_player_set_paused(m.player,
+			       !(st.paused || st.ended) ? TRUE : FALSE);
+}
+
+static void player_skip(double seconds)
+{
+	struct line_player_status st;
+
+	line_player_status(m.player, &st);
+	g_free(st.error);
+	line_player_seek(m.player, st.position + seconds);
+}
+
+static void player_volume_step(double step)
+{
+	m.player_quiet = CLAMP(m.player_quiet - step, 0, 1);
+	m.player_muted = FALSE;
+	apply_player_volume();
+	ui.dirty = TRUE;
+}
+
+static void player_scrub(int x, gboolean final)
+{
+	struct line_player_status st;
+	gint64 now = g_get_monotonic_time();
+
+	m.player_scrub = bar_fraction(m.player_bar, x);
+	/* Seek while dragging at most ten times a second. */
+	if (final || now - m.player_seeked >= 100000) {
+		line_player_status(m.player, &st);
+		g_free(st.error);
+		line_player_seek(m.player, m.player_scrub * st.duration);
+		m.player_seeked = now;
+	}
+	ui.dirty = TRUE;
+}
+
+static gboolean player_key(const SDL_KeyboardEvent *k)
+{
+	switch (k->keysym.sym) {
+	case SDLK_ESCAPE:
+		if (!k->repeat)
+			close_player();
+		break;
+	case SDLK_SPACE:
+	case SDLK_k:
+		if (!k->repeat)
+			player_toggle();
+		break;
+	case SDLK_LEFT:
+		player_skip(-5);
+		break;
+	case SDLK_RIGHT:
+		player_skip(5);
+		break;
+	case SDLK_j:
+		player_skip(-10);
+		break;
+	case SDLK_l:
+		player_skip(10);
+		break;
+	case SDLK_HOME:
+		line_player_seek(m.player, 0);
+		break;
+	case SDLK_UP:
+		player_volume_step(0.1);
+		break;
+	case SDLK_DOWN:
+		player_volume_step(-0.1);
+		break;
+	case SDLK_m:
+		if (!k->repeat) {
+			m.player_muted = !m.player_muted;
+			apply_player_volume();
+		}
+		break;
+	default:
+		break;
+	}
+	ui.dirty = TRUE;
+	return TRUE;
+}
+
+static gboolean player_input(SDL_Event *e)
+{
+	int x, y;
+
+	switch (e->type) {
+	case SDL_KEYDOWN:
+		return player_key(&e->key);
+	case SDL_TEXTINPUT:
+	case SDL_TEXTEDITING:
+		return TRUE;
+	case SDL_MOUSEWHEEL:
+		player_volume_step(ui_wheel_y(&e->wheel) > 0 ? 0.05 : -0.05);
+		return TRUE;
+	case SDL_MOUSEMOTION:
+		x = e->motion.x;
+		if (m.player_drag == 1)
+			player_scrub(x, FALSE);
+		else if (m.player_drag == 2) {
+			m.player_quiet = 1 - bar_fraction(m.player_volume, x);
+			m.player_muted = FALSE;
+			apply_player_volume();
+		}
+		if (m.player_drag || at(m.dialog, x, e->motion.y) ||
+		    at(m.dialog, ui.hover_x, ui.hover_y))
+			ui.dirty = TRUE;
+		ui.hover_x = x;
+		ui.hover_y = e->motion.y;
+		return TRUE;
+	case SDL_MOUSEBUTTONUP:
+		if (m.player_drag == 1)
+			player_scrub(e->button.x, TRUE);
+		m.player_drag = 0;
+		SDL_CaptureMouse(SDL_FALSE);
+		ui.dirty = TRUE;
+		return TRUE;
+	case SDL_MOUSEBUTTONDOWN:
+		break;
+	default:
+		return FALSE;
+	}
+	x = e->button.x;
+	y = e->button.y;
+	if (e->button.button != SDL_BUTTON_LEFT)
+		return TRUE;
+	if (at(m.player_close, x, y)) {
+		close_player();
+	} else if (at(m.player_save, x, y)) {
+		stop_player();
+		open_picker(TRUE, m.row, FALSE);
+	} else if (at(m.player_play, x, y) ||
+		   (at(m.player_video, x, y) && e->button.clicks == 1)) {
+		player_toggle();
+	} else if (at(m.player_mute, x, y)) {
+		m.player_muted = !m.player_muted;
+		if (!m.player_muted && m.player_quiet >= 1)
+			m.player_quiet = 0.5;
+		apply_player_volume();
+	} else if (at(m.player_bar, x, y)) {
+		m.player_drag = 1;
+		SDL_CaptureMouse(SDL_TRUE);
+		player_scrub(x, TRUE);
+	} else if (at(m.player_volume, x, y)) {
+		m.player_drag = 2;
+		SDL_CaptureMouse(SDL_TRUE);
+		m.player_quiet = 1 - bar_fraction(m.player_volume, x);
+		m.player_muted = FALSE;
+		apply_player_volume();
+	}
+	ui.dirty = TRUE;
+	return TRUE;
+}
+#else
+static gboolean player_visible(void)
+{
+	return FALSE;
+}
+
+static void stop_player(void)
+{
+}
+#endif
+
 gboolean ui_media_event(SDL_Event *e)
 {
 	if (attachment_event(e))
 		return TRUE;
+#if LINE_MEDIA_PLAYER
+	if (m.player_event && e->type == m.player_event) {
+		g_atomic_int_set(&m.player_posted, 0);
+		player_update();
+		return TRUE;
+	}
+	if (player_visible() && player_input(e))
+		return TRUE;
+#endif
 	if (m.play_event && e->type == m.play_event) {
 		struct clip_event *clip = e->user.data1;
 
@@ -5684,6 +6274,115 @@ int ui_media_layer(void)
 						   (int)m.mode + 2;
 }
 
+/*
+ * Confirmations hold a heading, a line or two and the button row. They are
+ * sized to that content, not to the attachment picker.
+ */
+static gboolean compact_dialog(void)
+{
+	return m.mode == CONFIRM_CALL || m.mode == UNSEND ||
+	       m.mode == REPLACE || (m.mode == PICK && m.desktop_save) ||
+	       (m.mode == PREVIEW && !m.photo && !m.image);
+}
+
+enum {
+	COMPACT_PAD = 20, /* logical pixels, scaled with the canvas on HiDPI */
+	COMPACT_WIDTH = 340,
+	COMPACT_BUTTON_H = 36,
+	COMPACT_GAP = 8
+};
+
+static int compact_button_width(const char *label, int room)
+{
+	return MIN(MAX(ui_text_width(label, 14, 600) + 32, 88), room);
+}
+
+static void draw_compact_dialog(void)
+{
+	int w = MIN(COMPACT_WIDTH, ui.width - 24);
+	int inner = w - 2 * COMPACT_PAD;
+	gboolean playable = m.mode == PREVIEW && !m.working && m.path &&
+			    strcmp(attachment_type(m.path), "file");
+	gboolean as_file = playable && ui.files;
+	const char *heading =
+		m.mode == CONFIRM_CALL ?
+			(request_video ? _("Video call") : _("Voice call")) :
+		m.mode == UNSEND  ? _("Unsend message") :
+		m.mode == REPLACE ? _("File already exists") :
+		m.mode == PICK	  ? _("Save attachment") :
+				    _("Send file");
+	/* The peer, the file being sent, or the file being saved. */
+	const char *body = m.mode == UNSEND ? NULL : m.title;
+	const char *yes =
+		m.mode == CONFIRM_CALL ?
+			(request_video ? _("Video call") : _("Call")) :
+		m.mode == UNSEND  ? _("Unsend") :
+		m.mode == REPLACE ? _("Replace") :
+		m.mode == PICK	  ? NULL :
+		m.working	  ? _("Please wait…") :
+				    _("Send");
+	const char *no = _("Cancel");
+	int heading_h = ui_text_height(heading, inner, 18, 700);
+	int body_h = body && *body ? ui_text_height(body, inner, 15, 500) : 0;
+	int note_h =
+		m.note && *m.note ? ui_text_height(m.note, inner, 13, 500) : 0;
+	int h = COMPACT_PAD + heading_h + (body_h ? 6 + body_h : 0) +
+		(playable ? 12 + COMPACT_BUTTON_H : 0) +
+		(note_h ? 8 + note_h : 0) + 20 + COMPACT_BUTTON_H + COMPACT_PAD;
+
+	h = MIN(h, ui.height - 24);
+	int x = (ui.width - w) / 2, y = (ui.height - h) / 2;
+	int top = y + COMPACT_PAD;
+
+	m.dialog = (Rect){ x, y, w, h };
+	m.items = m.up = m.third = m.file_option = (Rect){ 0 };
+	ui_scrim();
+	ui_draw_box(m.dialog, UI_DIALOG);
+	ui_draw_label(heading, (Rect){ x + COMPACT_PAD, top, inner, heading_h },
+		      18, 700, UI_HEADING, TRUE);
+	top += heading_h;
+	if (body_h) {
+		top += 6;
+		ui_draw_label(body,
+			      (Rect){ x + COMPACT_PAD, top, inner, body_h }, 15,
+			      500, UI_MUTED, TRUE);
+		top += body_h;
+	}
+	if (playable) {
+		int half = (inner - COMPACT_GAP) / 2;
+
+		top += 12;
+		m.third =
+			(Rect){ x + COMPACT_PAD, top, half, COMPACT_BUTTON_H };
+		ui_draw_button(m.third, _("Play preview"), FALSE);
+		if (as_file) {
+			m.file_option = (Rect){ x + w - COMPACT_PAD - half, top,
+						half, COMPACT_BUTTON_H };
+			ui_draw_button(m.file_option, _("Send as file"), FALSE);
+		}
+		top += COMPACT_BUTTON_H;
+	}
+	if (note_h)
+		ui_draw_label(m.note,
+			      (Rect){ x + COMPACT_PAD, top + 8, inner, note_h },
+			      13, 500, UI_MUTED, TRUE);
+	/* Cancel, then the action on the right, as in desktop dialogs. */
+	int bottom = y + h - COMPACT_PAD - COMPACT_BUTTON_H;
+	int room = (inner - COMPACT_GAP) / 2;
+	int yes_w = yes ? compact_button_width(yes, room) : 0;
+	int no_w = compact_button_width(no, room);
+	int right = x + w - COMPACT_PAD;
+
+	m.primary =
+		yes ? (Rect){ right - yes_w, bottom, yes_w, COMPACT_BUTTON_H } :
+		      (Rect){ 0 };
+	m.secondary = (Rect){ right - yes_w - (yes ? COMPACT_GAP : 0) - no_w,
+			      bottom, no_w, COMPACT_BUTTON_H };
+	if (yes)
+		ui_draw_button(m.primary, yes, TRUE);
+	ui_draw_button(m.secondary, no, FALSE);
+}
+
 void ui_media_overlay(void)
 {
 	m.call_frame.view.w = m.self_frame.view.w = m.share_frame.view.w = 0;
@@ -5769,14 +6468,20 @@ void ui_media_overlay(void)
 		draw_call_stage();
 		return;
 	}
+#if LINE_MEDIA_PLAYER
+	m.player_frame.view.w = 0;
+	if (player_visible()) {
+		draw_player();
+		return;
+	}
+#endif
+	if (compact_dialog()) {
+		draw_compact_dialog();
+		return;
+	}
 	int w = MIN(620, ui.width - 24), h = MIN(530, ui.height - 24);
 
-	if (m.mode == CONFIRM_CALL) {
-		w = MIN(w, 420);
-		h = MIN(h, 182);
-	}
-	if (m.mode == UNSEND || m.mode == REPLACE || m.mode == CAMERA ||
-	    m.mode == RECORDING || m.mode == PLAY_VIDEO)
+	if (m.mode == CAMERA || m.mode == RECORDING || m.mode == PLAY_VIDEO)
 		h = MIN(h, 246);
 	if (m.mode == MENU || m.mode == REACT)
 		h = MIN(h, 350);

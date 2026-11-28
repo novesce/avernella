@@ -75,10 +75,13 @@ static void add_image_filter(GVariantBuilder *options, const char *label)
 			      g_variant_builder_end(&filters));
 }
 
+struct chooser_request {
+	const char *method, *parent, *title, *image_label, *current_name;
+};
+
 static char *choose_file(GDBusConnection *bus, GMainContext *context,
-			 const char *parent, const char *title,
-			 const char *image_label, GCancellable *cancel,
-			 GError **error)
+			 const struct chooser_request *request,
+			 GCancellable *cancel, GError **error)
 {
 	const char *unique = g_dbus_connection_get_unique_name(bus);
 	g_autofree char *sender = g_strdup(unique + 1);
@@ -106,12 +109,19 @@ static char *choose_file(GDBusConnection *bus, GMainContext *context,
 			      g_variant_new_string(handle_token));
 	g_variant_builder_add(&options, "{sv}", "modal",
 			      g_variant_new_boolean(TRUE));
-	if (image_label)
-		add_image_filter(&options, image_label);
+	if (request->image_label)
+		add_image_filter(&options, request->image_label);
+	/* SaveFile: the desktop proposes this name and asks before replacing. */
+	if (request->current_name)
+		g_variant_builder_add(
+			&options, "{sv}", "current_name",
+			g_variant_new_string(request->current_name));
 	g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
-		bus, DESKTOP_PORTAL, DESKTOP_PATH, FILE_CHOOSER, "OpenFile",
-		g_variant_new("(ssa{sv})", parent ? parent : "", title,
-			      &options),
+		bus, DESKTOP_PORTAL, DESKTOP_PATH, FILE_CHOOSER,
+		request->method,
+		g_variant_new("(ssa{sv})",
+			      request->parent ? request->parent : "",
+			      request->title, &options),
 		G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 5000, cancel,
 		error);
 	if (reply) {
@@ -152,19 +162,45 @@ static char *choose_file(GDBusConnection *bus, GMainContext *context,
 	return choice.path;
 }
 
-char *line_choose_file(const char *parent, const char *title,
-		       const char *image_label, GCancellable *cancel,
-		       GError **error)
+static char *run_chooser(const struct chooser_request *request,
+			 GCancellable *cancel, GError **error)
 {
 	g_autoptr(GMainContext) context = g_main_context_new();
 
 	g_main_context_push_thread_default(context);
 	g_autoptr(GDBusConnection) bus =
 		g_bus_get_sync(G_BUS_TYPE_SESSION, cancel, error);
-	char *path = bus ? choose_file(bus, context, parent, title, image_label,
-				       cancel, error) :
+	char *path = bus ? choose_file(bus, context, request, cancel, error) :
 			   NULL;
 
 	g_main_context_pop_thread_default(context);
 	return path;
+}
+
+char *line_choose_file(const char *parent, const char *title,
+		       const char *image_label, GCancellable *cancel,
+		       GError **error)
+{
+	const struct chooser_request request = {
+		.method = "OpenFile",
+		.parent = parent,
+		.title = title,
+		.image_label = image_label,
+	};
+
+	return run_chooser(&request, cancel, error);
+}
+
+char *line_choose_save_file(const char *parent, const char *title,
+			    const char *current_name, GCancellable *cancel,
+			    GError **error)
+{
+	const struct chooser_request request = {
+		.method = "SaveFile",
+		.parent = parent,
+		.title = title,
+		.current_name = current_name,
+	};
+
+	return run_chooser(&request, cancel, error);
 }

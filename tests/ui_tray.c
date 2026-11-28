@@ -17,19 +17,17 @@ static GDBusConnection *bus;
 static char *item;
 static gboolean panel_host;
 static SDL_Window *window;
-static gboolean quit, allow_quit;
+static gboolean quit;
 static unsigned int quit_dialogs;
 static gboolean background_requested;
 
+/* Quit must not depend on a desktop dialog: SDL would start zenity. */
 int SDL_ShowMessageBox(const SDL_MessageBoxData *data, int *buttonid)
 {
-	g_assert_true(data->window == window);
-	g_assert_cmpint(data->numbuttons, ==, 2);
-	g_assert_true(data->buttons[0].flags &
-		      SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT);
+	(void)data;
 	quit_dialogs++;
-	*buttonid = allow_quit ? 1 : 0;
-	return 0;
+	*buttonid = 0;
+	return -1;
 }
 static const char xml[] =
 	"<node><interface name='" WATCH "'>"
@@ -231,14 +229,16 @@ static void check_icon(GVariant *properties, const char *expected_name)
 static void tray(gconstpointer fixture)
 {
 	gboolean sandboxed = fixture != NULL;
-	gboolean permitted = GPOINTER_TO_INT(fixture) == 1;
+	/* 1 allowed, 2 denied, 3 a portal without the Background interface. */
+	gboolean portal = GPOINTER_TO_INT(fixture) != 3;
+	gboolean permitted = GPOINTER_TO_INT(fixture) != 2;
 	guint portal_object = 0;
 
 	g_autoptr(GVariant) properties = NULL, dict = NULL, show = NULL,
 			    menu = NULL, root = NULL, children = NULL,
 			    provided = NULL, other_token = NULL;
 
-	quit = panel_host = background_requested = allow_quit = FALSE;
+	quit = panel_host = background_requested = FALSE;
 	quit_dialogs = 0;
 	const char *driver = g_getenv("AVERNELLA_TEST_TRAY_DRIVER");
 
@@ -282,7 +282,7 @@ static void tray(gconstpointer fixture)
 	own(TRUE);
 	g_autoptr(GDBusNodeInfo) background = NULL;
 
-	if (sandboxed) {
+	if (sandboxed && portal) {
 		static const GDBusInterfaceVTable portal_mock = {
 			.method_call = request_background,
 		};
@@ -338,9 +338,9 @@ static void tray(gconstpointer fixture)
 		g_assert_cmpstr(item, ==, APP ".StatusNotifierItem");
 		g_assert_false(ui_tray_hide(window));
 		ui_tray_close(window);
-		for (int i = 0; i < 200 && !background_requested; i++)
+		for (int i = 0; i < 200 && portal && !background_requested; i++)
 			pump();
-		g_assert_true(background_requested);
+		g_assert_true(background_requested == portal);
 		if (!permitted) {
 			for (int i = 0; i < 30; i++)
 				pump();
@@ -404,16 +404,11 @@ static void tray(gconstpointer fixture)
 	g_assert_false(ui_tray_hide(window));
 	own(TRUE);
 	wait_for(HIDDEN_BY_CLOSE);
-	action(3);
-	action(3);
-	for (int i = 0; i < 20; i++)
-		pump();
+	/* Quit from the menu ends the loop at once, even while hidden. */
 	g_assert_false(quit);
-	g_assert_cmpuint(quit_dialogs, ==, 1);
-	allow_quit = TRUE;
 	action(3);
 	wait_for(QUIT_APP);
-	g_assert_cmpuint(quit_dialogs, ==, 2);
+	g_assert_cmpuint(quit_dialogs, ==, 0);
 stop:
 	ui_tray_stop();
 	ui_window_shutdown();
@@ -453,5 +448,7 @@ int main(int argc, char **argv)
 			     GINT_TO_POINTER(1), fixture);
 	g_test_add_data_func("/tray/flatpak-background-denied",
 			     GINT_TO_POINTER(2), fixture);
+	g_test_add_data_func("/tray/flatpak-without-background-portal",
+			     GINT_TO_POINTER(3), fixture);
 	return g_test_run();
 }

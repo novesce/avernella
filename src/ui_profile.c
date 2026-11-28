@@ -772,10 +772,6 @@ static int privacy_section(int x, int y, int w)
 	y += setting_row(x, y, w, _("Hidden friends"),
 			 _("Hidden friends leave your list but stay friends."),
 			 _("View"), A_VIEW, 1, FALSE, FALSE);
-	y += setting_row(
-		x, y, w, _("Friend suggestions"),
-		_("People LINE recommends, including some who added you."),
-		_("View"), A_VIEW, 3, FALSE, FALSE);
 	if (p.acct_settings) {
 		y += 8;
 		caption(_("LINE account privacy"), x, y, w);
