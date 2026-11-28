@@ -73,3 +73,22 @@ Public GETs for Animated BROWN and Animated LINE FRIENDS minini returned APNG im
 In `classes.dex:Lwf3/e;->d`, code item `0x526e60`, the Android creator selects GROUP or ROOM, builds a request from the next sequence number, selected type and target MID set, and sets its name. `classes5.dex:Lwf3/h0;->invoke` dispatches that request as `createChat` at code item `0x5b0814`. Compact Thrift defines GROUP as 0 and ROOM as 1. The native client creates GROUP conversations and reads their type before offering explicit invitations to existing friends. Member and pending-invitee lists come from separate maps in the group extra fields. Incoming invitations are independently listed through `getAllChatMids` with the invited-chats flag. Accept and reject call distinct TalkService methods. [LINE group behavior](https://help.line.me/line/smartphone/?contentId=20008159&lang=en) · [TalkService definitions](https://github.com/evex-dev/linejs/blob/v3.6.5/resources/line/line.thrift)
 
 [Group fixtures](../tests/groups.c) exercise creation, invite preflight, member and pending lists, acceptance, rejection and validation. On an isolated Xvfb display with synthetic contacts, the app opened a newly created group, invited a second friend from another roster page and responded to two invitations from groups outside the existing chat list. Reading the roster, editing a name, selecting friends and opening invitation details each issued zero mutations. Live LINE acceptance and account entitlement remain service checks.
+
+## Android chat video presentation
+
+The base APK from LINE 26.19.0 has SHA-256
+`5234750455cf0757edcc9de5c1d4e05ed7c5ee1a82405225fae99455e2adefe6`.
+In `classes13.dex`, the gallery's `VideoPlayerFragment` holds a
+`com.linecorp.line.player.ui.view.LineVideoView`. A bounded JADX inspection
+of `LineVideoView` shows it creates a `TextureView`. Its
+`onSurfaceTextureAvailable` listener gives the ready texture to the player
+before applying the pending media selection. The view saves the selection
+when the surface is destroyed. This is static evidence about the
+presentation path. It does not identify the decoder chosen on a phone.
+
+The Ubuntu binary in the Flatpak release had no linked FFmpeg decoding
+libraries, so video went through the runtime's FFplay. In GNOME 49, the
+Vulkan FFplay command reported that its renderer was unavailable on a
+synthetic H.264 clip. SDL’s software renderer decoded the same clip from the inherited file
+descriptor but did not map a Wayland window. SDL’s OpenGL renderer mapped
+the window and presented the decoded frames.

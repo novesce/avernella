@@ -20,7 +20,7 @@ struct line_video_playback {
 	GThread *monitor;
 	GMutex lock;
 	char *ffplay, *vk_params;
-	const char *hwaccel;
+	const char *hwaccel, *sdl_renderer;
 	int fd;
 	enum playback_mode mode;
 	LineVideoDone done;
@@ -86,7 +86,7 @@ static GSubprocess *spawn_player(LineVideoPlayback *play, GError **error)
 	args[i] = NULL;
 	g_subprocess_launcher_setenv(
 		launcher, "SDL_RENDER_DRIVER",
-		play->mode == PLAY_SDL ? "software" : "vulkan", TRUE);
+		play->mode == PLAY_SDL ? play->sdl_renderer : "vulkan", TRUE);
 	g_subprocess_launcher_setenv(launcher, "AV_LOG_FORCE_NOCOLOR", "1",
 				     TRUE);
 	/*
@@ -296,7 +296,17 @@ LineVideoPlayback *line_video_play(int fd, const struct line_video_gpu *gpu,
 	play->fd = fd;
 	play->ffplay = g_steal_pointer(&ffplay);
 	play->mode = PLAY_SDL;
-	if (gpu && gpu->name && *gpu->name) {
+	/* The app's Vulkan device does not establish that the sandbox's
+	 * FFplay has a working Vulkan presenter or hardware decoder.
+	 */
+	gboolean flatpak = g_getenv("FLATPAK_ID") ||
+			   g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS);
+
+	/* In GNOME 49, SDL software playback on Wayland can decode frames
+	 * without mapping a window. SDL OpenGL presents the software frames.
+	 */
+	play->sdl_renderer = flatpak ? "opengl" : "software";
+	if (!flatpak && gpu && gpu->name && *gpu->name) {
 		play->vk_params = vulkan_options(gpu->name);
 		switch (gpu->vendor) {
 		case 0x10de:

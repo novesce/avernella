@@ -218,6 +218,9 @@ static void startup_fallback(void)
 		"case \" $* \" in *' -hwaccel '*) mode=hw;; "
 		"*' -enable_vulkan '*) mode=vk;; *) mode=sdl;; esac\n"
 		"echo \"$mode\" >> \"$RUN_LOG\"\n"
+		"if test -n \"$FLATPAK_ID\"; then\n"
+		"    test \"$mode:$SDL_RENDER_DRIVER\" = sdl:opengl || exit 23\n"
+		"fi\n"
 		"test \"$mode\" = hw || exit 0\n"
 		"case \"$scenario\" in\n"
 		"recover|short|decode|prefix) echo '[error] Failed setup for format cuda' >&2;;\n"
@@ -262,6 +265,7 @@ static void startup_fallback(void)
 	g_assert_cmpint(g_chmod(player, 0700), ==, 0);
 	g_setenv("PATH", dir, TRUE);
 	g_setenv("RUN_LOG", log, TRUE);
+	g_unsetenv("FLATPAK_ID");
 	for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
 		struct playback_result result = { 0 };
 		int fd = clip_fd(cases[i].scenario, strlen(cases[i].scenario));
@@ -282,6 +286,25 @@ static void startup_fallback(void)
 		g_assert_cmpint(g_unlink(log), ==, 0);
 		clear_result(&result);
 	}
+	/* The desktop presenter can find a GPU even when the FFplay bundled
+	 * with the Flatpak runtime cannot present through Vulkan.
+	 */
+	g_setenv("FLATPAK_ID", "io.github.novesce.Avernella", TRUE);
+	struct playback_result sandbox = { 0 };
+	LineVideoPlayback *play = line_video_play(clip_fd("early", 5), &gpu,
+						  finished, &sandbox, &error);
+	g_autofree char *attempts = NULL;
+
+	g_assert_no_error(error);
+	g_assert_nonnull(play);
+	await_exit(&sandbox);
+	g_assert_null(sandbox.error);
+	line_video_play_free(play);
+	clear_result(&sandbox);
+	g_assert_true(g_file_get_contents(log, &attempts, NULL, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(attempts, ==, "sdl\n");
+	g_assert_cmpint(g_unlink(log), ==, 0);
 	g_assert_cmpint(g_unlink(player), ==, 0);
 	g_assert_cmpint(g_rmdir(dir), ==, 0);
 }
