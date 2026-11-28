@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "call_denoise.h"
 #include <math.h>
+#include <rnnoise.h>
 #include <string.h>
 
 #define RATE 48000
@@ -72,10 +73,48 @@ static void test_can_be_turned_off(void)
 	g_unsetenv("LINE_NOISE_SUPPRESSION");
 }
 
+static void test_telegram_silence(void)
+{
+	enum {
+		BLOCK = RATE / 100
+	};
+	struct line_denoise *d = line_denoise_new();
+	DenoiseState *reference = rnnoise_create(NULL);
+	const gint16 silence[BLOCK] = { 0 };
+	gint16 pcm[BLOCK], expected[BLOCK];
+	float source[BLOCK], filtered[BLOCK];
+
+	g_assert_nonnull(d);
+	g_assert_nonnull(reference);
+	for (int block = 0; block < 30; block++) {
+		gboolean silent = block >= 15 && block <= 25;
+
+		for (int i = 0; i < BLOCK; i++) {
+			pcm[i] = silent ? 0 : (i * 37 % 6000) - 3000;
+			source[i] = pcm[i];
+		}
+		/* Process the first silent block to emit the buffered tail.
+		 * Sustained digital silence leaves the model untouched.
+		 */
+		if (!silent || block == 15) {
+			rnnoise_process_frame(reference, filtered, source);
+			for (int i = 0; i < BLOCK; i++)
+				expected[i] = CLAMP(lrintf(filtered[i]), -32768,
+						    32767);
+		} else
+			memcpy(expected, silence, sizeof(expected));
+		line_denoise_frame(d, pcm, BLOCK);
+		g_assert_cmpmem(pcm, sizeof(pcm), expected, sizeof(expected));
+	}
+	rnnoise_destroy(reference);
+	line_denoise_free(d);
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/denoise/removes-wind", test_removes_wind);
 	g_test_add_func("/denoise/can-be-turned-off", test_can_be_turned_off);
+	g_test_add_func("/denoise/telegram-silence", test_telegram_silence);
 	return g_test_run();
 }
