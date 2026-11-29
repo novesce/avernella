@@ -103,7 +103,9 @@ endif
 SOURCES += chat_lists shared_content ui_chat_lists ui_chat_tools ui_shared_content ui_notifications screenshot
 SOURCES += ui_instance ui_tray ui_window file_chooser ui_logo video_play talk_sync flex_asset ui_flex qr_scan profile_image ui_profile rich_message clipboard_paste
 SOURCES += liff liff_url ui_liff chiptune ui_sounds call_denoise ui_gpu_scroll ui_gpu ui_theme ui_lang
-# The in-app media player plays through libmpv. Without it, video
+# The in-app media player plays through libmpv, opened with dlopen() when
+# the first video plays: only its headers are needed to build. Where
+# libmpv.so.2 is missing at run time, or without the headers, video
 # attachments open in an ffplay window.
 MEDIA_PLAYER_PKGS = mpv
 MEDIA_PLAYER ?= $(shell pkg-config --exists $(MEDIA_PLAYER_PKGS) && echo 1 || echo 0)
@@ -491,7 +493,6 @@ ifeq ($(MEDIA_PLAYER),1)
 build/media_player.o build/test-media-player: private CPPFLAGS += $(shell pkg-config --cflags $(MEDIA_PLAYER_PKGS))
 build/test-media-player: tests/media_player.c build/media_player.o build/camera_pixels.o
 avernella $(UI_FIXTURE_TARGETS): build/media_player.o
-avernella $(UI_FIXTURE_TARGETS) build/test-media-player: private LDLIBS += $(shell pkg-config --libs $(MEDIA_PLAYER_PKGS))
 endif
 $(UI_FIXTURE_TARGETS): build/ui.o build/gpu_health.o build/ui_draw.o build/ui_media.o build/video_record.o build/ui_motion.o build/ui_pixels.o build/ui_emoji.o build/ui_apng.o build/ui_friends.o build/ui_groups.o build/ui_openchat.o build/ui_find.o
 $(UI_FIXTURE_TARGETS): build/ui_chat_lists.o build/chat_lists.o build/ui_chat_tools.o build/ui_shared_content.o build/ui_notifications.o build/ui_tray.o build/ui_instance.o build/video_play.o build/ui_flex.o build/flex_asset.o build/qr_scan.o

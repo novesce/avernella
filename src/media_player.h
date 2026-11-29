@@ -24,6 +24,9 @@ struct line_player_status {
 	char *error; /* caller frees */
 };
 
+/* TRUE once libmpv.so.2 is loaded; it is looked up on the first call. */
+gboolean line_player_available(void);
+
 /*
  * Takes ownership of fd, including on failure. wake() runs on a player
  * thread when a picture or the state changes; it must only post an event.

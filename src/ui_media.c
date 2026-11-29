@@ -1480,7 +1480,6 @@ static void free_clip_event(struct clip_event *clip)
 	g_free(clip);
 }
 
-#if !LINE_MEDIA_PLAYER
 static void clip_finished(const char *error, gpointer opaque)
 {
 	struct clip_event *clip = g_new(struct clip_event, 1);
@@ -1494,14 +1493,24 @@ static void clip_finished(const char *error, gpointer opaque)
 		free_clip_event(clip);
 }
 
+/* The in-app player needs libmpv, which loads on first use. */
+static gboolean in_app_player(void)
+{
+#if LINE_MEDIA_PLAYER
+	return line_player_available();
+#else
+	return FALSE;
 #endif
+}
 
 /* The player owns fd from this point, including when it fails to start. */
 static gboolean play_clip(int fd, gboolean review)
 {
 #if LINE_MEDIA_PLAYER
-	return play_in_app(fd, review);
-#else
+	if (in_app_player())
+		return play_in_app(fd, review);
+#endif
+	/* Without libmpv, an ffplay window plays the clip. */
 	if (!m.play_event)
 		m.play_event = SDL_RegisterEvents(1);
 	if (m.play_event == (Uint32)-1) {
@@ -1528,7 +1537,6 @@ static gboolean play_clip(int fd, gboolean review)
 	}
 	set(&m.note, NULL);
 	return TRUE;
-#endif
 }
 
 struct screenshot_event {
@@ -4411,7 +4419,7 @@ void ui_media_reply(const char *method, Json *p, guint tag, Json *result,
 				set(&m.note,
 				    error ? error :
 					    _("Could not open the downloaded video."));
-			else if (play_clip(fd, FALSE) && !LINE_MEDIA_PLAYER)
+			else if (play_clip(fd, FALSE) && !in_app_player())
 				close_overlay();
 		}
 		return;

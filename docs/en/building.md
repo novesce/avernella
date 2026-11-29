@@ -39,7 +39,7 @@ Optional pieces, each detected automatically:
 | ZBar | `libzbar.so.0` at run time, loaded by `dlopen` in [`qr_scan.c`](../../src/qr_scan.c) | **Read QR image** is unavailable. |
 | Hardware VP8 calls | FFmpeg development headers for `libavcodec` and `libavutil` (Ubuntu packages `libavcodec-dev libavutil-dev`, Arch package `ffmpeg`) | libvpx handles calls in software. Set `CALL_HWCODECS=0` to disable the FFmpeg call backends. The older `CALL_HWDECODE=0` switch also works. |
 | Jetson VP8 encoder | On AArch64 the build detects `gstreamer-app-1.0` and `gstreamer-video-1.0`. Jetson Nano and TX2 use the JetPack `nvvidconv` and `nvv4l2vp8enc` plugins. | The other encoders remain available. Set `CALL_VP8_JETSON=0` to omit the Jetson backend. |
-| In-app video player | `mpv` (Ubuntu `libmpv-dev`, Fedora `mpv-devel`, Arch `mpv`) | Video attachments open in an `ffplay` window instead. Set `MEDIA_PLAYER=0` to build without the player. |
+| In-app video player | `mpv` headers to build (Ubuntu `libmpv-dev`, Fedora `mpv-devel`, Arch `mpv`); `libmpv.so.2` at run time, loaded with `dlopen()` | Video attachments open in an `ffplay` window instead, also when a build with the player runs without `libmpv.so.2`. Set `MEDIA_PLAYER=0` to build without the player. |
 | FFmpeg | `ffmpeg`, `ffplay`, `ffprobe` executables | No camera video messages, and the recording and player tests skip or fail. Without the libraries above, no video playback. |
 | XDG desktop portal | `xdg-desktop-portal` with a backend for your desktop | The attachment chooser, screenshots and screen sharing are unavailable. |
 

@@ -22,6 +22,7 @@
 #include <math.h>
 #include <mpv/client.h>
 #include <mpv/render.h>
+#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -68,6 +69,84 @@ struct line_player {
 static gboolean debug_media(void)
 {
 	return g_strcmp0(g_getenv("LINE_DEBUG_MEDIA"), "1") == 0;
+}
+
+/*
+ * libmpv is opened at run time, so a build with the player still starts
+ * where libmpv is missing (the Flatpak runtime has none) and plays video
+ * in an ffplay window instead. It is never closed: libraries stay mapped
+ * once loaded, as the memory hardening expects.
+ */
+static struct {
+	/* Each has the type of the libmpv function it points to. */
+	__typeof__(mpv_command_async) *command_async;
+	__typeof__(mpv_create) *create;
+	__typeof__(mpv_error_string) *error_string;
+	__typeof__(mpv_initialize) *initialize;
+	__typeof__(mpv_observe_property) *observe_property;
+	__typeof__(mpv_render_context_create) *render_context_create;
+	__typeof__(mpv_render_context_free) *render_context_free;
+	__typeof__(mpv_render_context_render) *render_context_render;
+	__typeof__(mpv_render_context_set_update_callback) *set_update;
+	__typeof__(mpv_render_context_update) *render_context_update;
+	__typeof__(mpv_request_log_messages) *request_log_messages;
+	__typeof__(mpv_set_option_string) *set_option_string;
+	__typeof__(mpv_set_property_async) *set_property_async;
+	__typeof__(mpv_terminate_destroy) *terminate_destroy;
+	__typeof__(mpv_wait_event) *wait_event;
+	__typeof__(mpv_wakeup) *wakeup;
+} api;
+
+static gpointer load_mpv(gpointer unused)
+{
+	static const char *const names[] = {
+		"mpv_command_async",
+		"mpv_create",
+		"mpv_error_string",
+		"mpv_initialize",
+		"mpv_observe_property",
+		"mpv_render_context_create",
+		"mpv_render_context_free",
+		"mpv_render_context_render",
+		"mpv_render_context_set_update_callback",
+		"mpv_render_context_update",
+		"mpv_request_log_messages",
+		"mpv_set_option_string",
+		"mpv_set_property_async",
+		"mpv_terminate_destroy",
+		"mpv_wait_event",
+		"mpv_wakeup",
+	};
+	void **slots = (void **)&api;
+	void *lib = dlopen("libmpv.so.2", RTLD_NOW | RTLD_LOCAL);
+	void *symbol = lib ? dlsym(lib, "mpv_client_api_version") : NULL;
+	unsigned long (*version)(void) = NULL;
+
+	/* POSIX's way to turn dlsym()'s object pointer into a function. */
+	memcpy(&version, &symbol, sizeof(symbol));
+	(void)unused;
+	G_STATIC_ASSERT(sizeof(api) == sizeof(void *) * G_N_ELEMENTS(names));
+	if (!version || version() >> 16 != 2)
+		goto missing;
+	for (gsize i = 0; i < G_N_ELEMENTS(names); i++) {
+		slots[i] = dlsym(lib, names[i]);
+		if (!slots[i])
+			goto missing;
+	}
+	return GINT_TO_POINTER(TRUE);
+missing:
+	if (debug_media())
+		g_printerr("media-player: no libmpv.so.2 (%s)\n",
+			   lib ? "wrong version" : dlerror());
+	memset(&api, 0, sizeof(api));
+	return GINT_TO_POINTER(FALSE);
+}
+
+gboolean line_player_available(void)
+{
+	static GOnce once = G_ONCE_INIT;
+
+	return GPOINTER_TO_INT(g_once(&once, load_mpv, NULL));
 }
 
 static void wake(LinePlayer *p)
@@ -141,7 +220,7 @@ static void draw_frame(LinePlayer *p, unsigned int w, unsigned int h,
 		{ MPV_RENDER_PARAM_INVALID, NULL },
 	};
 
-	if (mpv_render_context_render(p->render, params) < 0)
+	if (api.render_context_render(p->render, params) < 0)
 		return;
 	/* "bgr0" is native-endian XRGB8888 on little-endian machines. */
 	gsize luma = (gsize)w * h, chroma = luma / 4;
@@ -176,7 +255,7 @@ static gpointer render_thread(gpointer data)
 		unsigned int w = p->out_w, h = p->out_h, turn = p->rotation;
 
 		g_mutex_unlock(&p->lock);
-		uint64_t flags = mpv_render_context_update(p->render);
+		uint64_t flags = api.render_context_update(p->render);
 
 		if ((flags & MPV_RENDER_UPDATE_FRAME) && w && h)
 			draw_frame(p, w, h, turn);
@@ -287,7 +366,7 @@ static void file_ended(LinePlayer *p, const mpv_event_end_file *end)
 			"Could not open this video.");
 	if (debug_media())
 		g_printerr("media-player: mpv: %s\n",
-			   mpv_error_string(end->error));
+			   api.error_string(end->error));
 }
 
 static gpointer event_thread(gpointer data)
@@ -295,7 +374,7 @@ static gpointer event_thread(gpointer data)
 	LinePlayer *p = data;
 
 	for (;;) {
-		mpv_event *e = mpv_wait_event(p->mpv, -1);
+		mpv_event *e = api.wait_event(p->mpv, -1);
 
 		if (e->event_id == MPV_EVENT_SHUTDOWN)
 			break;
@@ -374,7 +453,7 @@ static void set_options(mpv_handle *mpv)
 	};
 
 	for (gsize i = 0; i < G_N_ELEMENTS(options); i++)
-		mpv_set_option_string(mpv, options[i][0], options[i][1]);
+		api.set_option_string(mpv, options[i][0], options[i][1]);
 	/*
 	 * Copy-back decoding: the frames come to memory for the renderer.
 	 * LINE_VIDEO_HWDEC=0 decodes in software; another value names mpv's
@@ -382,28 +461,28 @@ static void set_options(mpv_handle *mpv)
 	 */
 	const char *hwdec = g_getenv("LINE_VIDEO_HWDEC");
 
-	mpv_set_option_string(mpv, "hwdec",
+	api.set_option_string(mpv, "hwdec",
 			      !hwdec || !*hwdec	  ? "auto-copy" :
 			      !strcmp(hwdec, "0") ? "no" :
 						    hwdec);
 	/* Tests play without a sound card. */
 	if (g_getenv("LINE_VIDEO_AO"))
-		mpv_set_option_string(mpv, "ao", g_getenv("LINE_VIDEO_AO"));
+		api.set_option_string(mpv, "ao", g_getenv("LINE_VIDEO_AO"));
 }
 
 static void watch(mpv_handle *mpv)
 {
-	mpv_observe_property(mpv, WATCH_TIME, "time-pos", MPV_FORMAT_DOUBLE);
-	mpv_observe_property(mpv, WATCH_DURATION, "duration",
+	api.observe_property(mpv, WATCH_TIME, "time-pos", MPV_FORMAT_DOUBLE);
+	api.observe_property(mpv, WATCH_DURATION, "duration",
 			     MPV_FORMAT_DOUBLE);
-	mpv_observe_property(mpv, WATCH_PAUSE, "pause", MPV_FORMAT_FLAG);
-	mpv_observe_property(mpv, WATCH_EOF, "eof-reached", MPV_FORMAT_FLAG);
-	mpv_observe_property(mpv, WATCH_PICTURE, "video-out-params",
+	api.observe_property(mpv, WATCH_PAUSE, "pause", MPV_FORMAT_FLAG);
+	api.observe_property(mpv, WATCH_EOF, "eof-reached", MPV_FORMAT_FLAG);
+	api.observe_property(mpv, WATCH_PICTURE, "video-out-params",
 			     MPV_FORMAT_NODE);
-	mpv_observe_property(mpv, WATCH_HWDEC, "hwdec-current",
+	api.observe_property(mpv, WATCH_HWDEC, "hwdec-current",
 			     MPV_FORMAT_STRING);
-	mpv_observe_property(mpv, WATCH_AUDIO, "aid", MPV_FORMAT_STRING);
-	mpv_observe_property(mpv, WATCH_ROTATION,
+	api.observe_property(mpv, WATCH_AUDIO, "aid", MPV_FORMAT_STRING);
+	api.observe_property(mpv, WATCH_ROTATION,
 			     "current-tracks/video/demux-rotation",
 			     MPV_FORMAT_INT64);
 }
@@ -415,6 +494,13 @@ LinePlayer *line_player_open(int fd, guint gpu_vendor,
 	LinePlayer *p;
 
 	(void)gpu_vendor; /* mpv picks the decoder for the GPU itself */
+	if (!line_player_available()) {
+		if (fd >= 0)
+			close(fd);
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+				    "Could not start the video player.");
+		return NULL;
+	}
 	if (fd < 0 || !playable_fd(fd)) {
 		if (fd >= 0)
 			close(fd);
@@ -430,22 +516,22 @@ LinePlayer *line_player_open(int fd, guint gpu_vendor,
 	p->wake = wake_fn;
 	p->data = data;
 	p->decoder = "software";
-	p->mpv = mpv_create();
+	p->mpv = api.create();
 	if (!p->mpv)
 		goto failed;
 	set_options(p->mpv);
 	if (debug_media())
-		mpv_request_log_messages(p->mpv, "warn");
-	if (mpv_initialize(p->mpv) < 0)
+		api.request_log_messages(p->mpv, "warn");
+	if (api.initialize(p->mpv) < 0)
 		goto failed;
 	mpv_render_param params[] = {
 		{ MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_SW },
 		{ MPV_RENDER_PARAM_INVALID, NULL },
 	};
 
-	if (mpv_render_context_create(&p->render, p->mpv, params) < 0)
+	if (api.render_context_create(&p->render, p->mpv, params) < 0)
 		goto failed;
-	mpv_render_context_set_update_callback(p->render, on_update, p);
+	api.set_update(p->render, on_update, p);
 	watch(p->mpv);
 	p->events = g_thread_try_new("line-player", event_thread, p, NULL);
 	p->renderer = p->events ? g_thread_try_new("line-player-render",
@@ -460,7 +546,7 @@ LinePlayer *line_player_open(int fd, guint gpu_vendor,
 	load[1] = url;
 	load[2] = NULL;
 
-	if (mpv_command_async(p->mpv, 0, load) < 0)
+	if (api.command_async(p->mpv, 0, load) < 0)
 		goto failed;
 	return p;
 failed:
@@ -479,15 +565,15 @@ void line_player_free(LinePlayer *p)
 	g_cond_broadcast(&p->cond);
 	g_mutex_unlock(&p->lock);
 	if (p->mpv)
-		mpv_wakeup(p->mpv);
+		api.wakeup(p->mpv);
 	if (p->events)
 		g_thread_join(p->events);
 	if (p->renderer)
 		g_thread_join(p->renderer);
 	if (p->render)
-		mpv_render_context_free(p->render);
+		api.render_context_free(p->render);
 	if (p->mpv)
-		mpv_terminate_destroy(p->mpv);
+		api.terminate_destroy(p->mpv);
 	free(p->rgb);
 	g_clear_pointer(&p->shown.pixels, g_bytes_unref);
 	if (p->fd >= 0)
@@ -508,7 +594,7 @@ static void seek_to(LinePlayer *p, double seconds)
 	cmd[2] = "absolute+exact";
 	cmd[3] = NULL;
 
-	mpv_command_async(p->mpv, 0, cmd);
+	api.command_async(p->mpv, 0, cmd);
 }
 
 void line_player_set_paused(LinePlayer *p, gboolean paused)
@@ -528,7 +614,7 @@ void line_player_set_paused(LinePlayer *p, gboolean paused)
 	g_mutex_unlock(&p->lock);
 	if (again)
 		seek_to(p, 0);
-	mpv_set_property_async(p->mpv, 0, "pause", MPV_FORMAT_FLAG, &flag);
+	api.set_property_async(p->mpv, 0, "pause", MPV_FORMAT_FLAG, &flag);
 	wake(p);
 }
 
@@ -550,9 +636,9 @@ void line_player_set_volume(LinePlayer *p, double volume, gboolean muted)
 	double percent = CLAMP(volume, 0, 1) * 100;
 	int mute = muted;
 
-	mpv_set_property_async(p->mpv, 0, "volume", MPV_FORMAT_DOUBLE,
+	api.set_property_async(p->mpv, 0, "volume", MPV_FORMAT_DOUBLE,
 			       &percent);
-	mpv_set_property_async(p->mpv, 0, "mute", MPV_FORMAT_FLAG, &mute);
+	api.set_property_async(p->mpv, 0, "mute", MPV_FORMAT_FLAG, &mute);
 }
 
 void line_player_status(LinePlayer *p, struct line_player_status *out)

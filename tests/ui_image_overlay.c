@@ -3,6 +3,9 @@
 #include "ui_motion.h"
 #include "ui_private.h"
 #include "media_player_config.h"
+#if LINE_MEDIA_PLAYER
+#include "media_player.h"
+#endif
 #include <fcntl.h>
 #include <glib/gstdio.h>
 #include <string.h>
@@ -269,6 +272,10 @@ static void video_player(void)
 
 	if (!ffmpeg) {
 		g_test_skip("ffmpeg is not installed");
+		return;
+	}
+	if (!line_player_available()) {
+		g_test_skip("libmpv.so.2 is not installed");
 		return;
 	}
 	g_autofree char *dir = g_dir_make_tmp("avernella-video-XXXXXX", NULL);

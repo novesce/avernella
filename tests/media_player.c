@@ -393,9 +393,24 @@ static void rejects_bad_descriptors(void)
 	g_assert_nonnull(error);
 }
 
+/* Without libmpv the player refuses, and the UI uses an ffplay window. */
+static void needs_libmpv(void)
+{
+	g_autoptr(GError) error = NULL;
+	int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+
+	g_assert_null(line_player_open(fd, 0, woken, NULL, &error));
+	g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+	g_test_skip("libmpv.so.2 is not installed");
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
+	if (!line_player_available()) {
+		g_test_add_func("/player/needs-libmpv", needs_libmpv);
+		return g_test_run();
+	}
 	/* No sound card in tests; software decoding for exact results. */
 	g_setenv("LINE_VIDEO_HWDEC", "0", TRUE);
 	/* mpv's null sound output, not the desktop's. */
