@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_notifications.h"
+#include "line.h"
 #include "ui_lang.h"
 #include <gio/gio.h>
 
@@ -114,7 +115,8 @@ static void post(const char *name, const char *body, gboolean incoming_call)
 	notice->name = g_utf8_make_valid(name && *name ? name : "LINE", -1);
 	notice->body = body ? g_utf8_make_valid(body, -1) : NULL;
 	notice->call = incoming_call;
-	GThread *thread = g_thread_try_new("line-notify", notify, notice, NULL);
+	GThread *thread = line_thread_new("line-notify", notify, notice,
+					  LINE_STACK_DBUS, NULL);
 
 	if (thread) {
 		g_thread_unref(thread);

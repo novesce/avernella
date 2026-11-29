@@ -620,7 +620,8 @@ static struct encode_thread *encoder_start(struct vp8_sender *sender)
 	g_mutex_init(&t->lock);
 	g_cond_init(&t->cond);
 	t->sender = sender;
-	t->thread = g_thread_try_new("line-encode", encode_main, t, NULL);
+	t->thread = line_thread_new("line-encode", encode_main, t,
+				    LINE_STACK_MEDIA, NULL);
 	if (!t->thread) {
 		close(t->wake);
 		g_mutex_clear(&t->lock);

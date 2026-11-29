@@ -91,6 +91,7 @@ UseTab: Always
 # Project macros (the kernel lists its own for_each macros here).
 ForEachMacros:
   - 'json_object_object_foreach'
+  - 'io_uring_for_each_cqe'
 StatementMacros:
   - 'G_DEFINE_AUTOPTR_CLEANUP_FUNC'
 TypenameMacros:

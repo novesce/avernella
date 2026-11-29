@@ -242,7 +242,8 @@ static gboolean start_browser(void)
 	lb.ready = FALSE;
 	reader->fd = lb.fd;
 	reader->generation = ++lb.generation;
-	lb.reader = g_thread_new("avernella-liff", read_browser, reader);
+	lb.reader = line_thread_new("avernella-liff", read_browser, reader,
+				    LINE_STACK_SMALL, NULL);
 	return TRUE;
 }
 

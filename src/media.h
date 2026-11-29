@@ -15,8 +15,9 @@ enum {
  * Sends an encrypted attachment and returns the acknowledged message ID.
  * The caller reserves and persists the request sequence as for line_send.
  */
-J *line_send_attachment(Line *s, const char *chat, const char *path,
-			int content_type, GError **error);
+/* poster: a JPEG for a video message, or NULL (it is then sent as a file). */
+J *line_send_attachment(Line *s, const char *chat, const char *path, int type,
+			GBytes *poster, GError **error);
 J *line_send_square_attachment(Line *s, const char *chat,
 			       const char *my_member_id, const char *path,
 			       int content_type, gint32 seq, GError **error);

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Build Fedora RPM
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:${{ matrix.fedora }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: [44, 45]
+    steps:
+      - name: Install packaging tools
+        run: dnf -y install git rpm-build dnf5-plugins
+
+      - uses: actions/checkout@v4
+
+      - name: Build and test the RPM
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          spec=packaging/fedora/avernella.spec
+          dnf -y builddep "$spec"
+          topdir="$PWD/rpmbuild"
+          mkdir -p "$topdir/SOURCES"
+          version=$(rpmspec -q --srpm --qf '%{version}' "$spec")
+          git archive --format=tar.gz --prefix="avernella-$version/" \
+            -o "$topdir/SOURCES/avernella-$version.tar.gz" HEAD
+          snapshot=${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.git${GITHUB_SHA:0:7}
+          rpmbuild -bb --define "_topdir $topdir" \
+            --define "snapshot $snapshot" "$spec"
+          dnf -y install "$topdir"/RPMS/*/avernella-*.rpm
+          ldd /usr/bin/avernella > "$topdir/linked-libraries.txt"
+          if grep -q 'not found' "$topdir/linked-libraries.txt"; then
+            cat "$topdir/linked-libraries.txt"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: avernella-fedora-${{ matrix.fedora }}-x86_64
+          path: rpmbuild/RPMS/*/avernella-*.rpm
+          if-no-files-found: error

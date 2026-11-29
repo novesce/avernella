@@ -27,3 +27,8 @@ struct gpu_device_query {
 struct gpu_drm_query {
 	int (*render_minor)(void *state);
 };
+
+/* Optional export: frees memory the renderer rebuilds on the next frame. */
+struct gpu_memory_query {
+	void (*trim)(void *state);
+};

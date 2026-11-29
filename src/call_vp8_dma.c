@@ -91,8 +91,9 @@ static struct call_dma_pool *new_pool(void)
 	p->rejected = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	if (p->epoll >= 0 && p->stop >= 0 && p->rejected >= 0 &&
 	    epoll_ctl(p->epoll, EPOLL_CTL_ADD, p->stop, &stop) == 0) {
-		GThread *thread = g_thread_try_new("line-dma-release",
-						   reap_surfaces, p, NULL);
+		GThread *thread = line_thread_new("line-dma-release",
+						  reap_surfaces, p,
+						  LINE_STACK_SMALL, NULL);
 		if (thread) {
 			g_thread_unref(thread);
 			return p;

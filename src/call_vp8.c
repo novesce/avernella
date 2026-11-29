@@ -524,8 +524,8 @@ static void start_worker(struct call_vp8_decoder *d)
 		g_mutex_init(&t->lock);
 		g_cond_init(&t->cond);
 		d->worker = t;
-		t->thread =
-			g_thread_try_new("line-decode", decode_main, d, NULL);
+		t->thread = line_thread_new("line-decode", decode_main, d,
+					    LINE_STACK_MEDIA, NULL);
 		if (t->thread)
 			return;
 		d->worker = NULL;

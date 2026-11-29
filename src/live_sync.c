@@ -236,7 +236,8 @@ struct line_live_sync *line_live_sync_start(const struct line_talk_sync *from,
 	};
 	l->revision = from->revision;
 	if (l->wake >= 0 && access)
-		l->thread = g_thread_try_new("line-sync", run, l, error);
+		l->thread = line_thread_new("line-sync", run, l,
+					    LINE_STACK_NETWORK, error);
 	if (!l->thread) {
 		if (l->wake >= 0)
 			close(l->wake);

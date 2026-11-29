@@ -13,7 +13,10 @@
 #include <sched.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <linux/io_uring.h>
+#include <string.h>
 #include <sys/ioctl.h>
+#include <sys/uio.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
@@ -113,6 +116,36 @@ static void refused(void)
 		g_assert_cmpint(errno, ==, EPERM);
 		g_assert_cmpint(syscall(SYS_io_uring_setup, 1, NULL), ==, -1);
 		g_assert_cmpint(errno, ==, ENOSYS);
+		/* Only file table updates reach an existing ring. */
+		g_assert_cmpint(syscall(SYS_io_uring_register, -1,
+					IORING_REGISTER_BUFFERS, NULL, 0),
+				==, -1);
+		g_assert_cmpint(errno, ==, ENOSYS);
+		g_assert_cmpint(syscall(SYS_io_uring_register, -1,
+					IORING_REGISTER_FILES_UPDATE, NULL, 0),
+				==, -1);
+		/* The kernel's own answer (EINVAL or EBADF), not the filter's. */
+		g_assert_cmpint(errno, !=, ENOSYS);
+		/* Only cold and page-out advice, here for itself. */
+		int self = (int)syscall(SYS_pidfd_open, getpid(), 0);
+		void *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+				  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		struct iovec range = { page, 4096 };
+
+		g_assert_cmpint(self, >=, 0);
+		g_assert_true(page != MAP_FAILED);
+		memset(page, 1, 4096);
+		g_assert_cmpint(syscall(SYS_process_madvise, self, &range, 1,
+					MADV_DONTNEED, 0),
+				==, -1);
+		g_assert_cmpint(errno, ==, EPERM);
+		g_assert_cmpint(syscall(SYS_process_madvise, self, &range, 1,
+					MADV_PAGEOUT, 0),
+				==, 4096);
+		/* The page reads back from swap, or was kept; never lost. */
+		g_assert_cmpint(((char *)page)[0], ==, 1);
+		munmap(page, 4096);
+		close(self);
 		g_assert_cmpint(syscall(SYS_clone3, NULL, 0), ==, -1);
 		g_assert_cmpint(errno, ==, ENOSYS);
 		g_assert_cmpint(syscall(SYS_clone, CLONE_NEWNET | SIGCHLD, 0, 0,

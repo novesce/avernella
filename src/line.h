@@ -276,10 +276,35 @@ enum line_thread_role {
 	LINE_THREAD_MEDIA, /* call audio and video: tight timers */
 	LINE_THREAD_BACKGROUND, /* image fetch and decode: batch scheduling */
 };
-void line_tune_process(void);
 void line_tune_thread(enum line_thread_role role);
-/* Returns freed heap pages to the kernel. */
+/* Memory footprint (memory.c). */
 void line_trim_memory(void);
+void *line_vm_alloc(size_t size);
+void *line_vm_resize(void *p, size_t old_size, size_t size);
+void line_vm_free(void *p, size_t size);
+void line_vm_discard(void *p, size_t size);
+void line_vm_lazy_free(void *p, size_t size);
+void line_vm_mergeable(void *p, size_t size);
+enum line_pageout {
+	LINE_PAGEOUT_FILES = 1,
+	LINE_PAGEOUT_ANON = 2,
+};
+gboolean line_memory_swap_in_ram(void);
+/* Thread stack sizes for line_thread_new(). */
+#define LINE_STACK_SMALL (128 * 1024) /* polling, waiting, small reads */
+#define LINE_STACK_DBUS (256 * 1024) /* GDBus calls and services */
+#define LINE_STACK_NETWORK (512 * 1024) /* curl, OpenSSL, JSON, Thrift */
+#define LINE_STACK_MEDIA (1024 * 1024) /* codecs, call audio and video */
+GThread *line_thread_new(const char *name, GThreadFunc func, gpointer data,
+			 gsize stack, GError **error);
+size_t line_memory_pageout(unsigned int what, const char *const *names);
+int line_memory_pressure_open(void);
+gboolean line_memory_pressure_due(void);
+void line_memory_debug_start(const char *role);
+void line_memory_report(const char *why);
+int line_memory_signal_fd(void);
+void line_memory_signal_read(int fd);
+void line_memory_signal_report(void);
 /*
  * Aggressive libcurl defaults: HTTP/2, TCP Fast Open, keepalive and, when
  * 'pooled', process-wide DNS and TLS session caches. FALSE if TLS security

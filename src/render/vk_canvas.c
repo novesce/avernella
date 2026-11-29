@@ -534,6 +534,21 @@ struct vk_canvas *vk_canvas_open(struct vk_present *present)
 	return c;
 }
 
+/*
+ * Each frame slot keeps a host-visible buffer as large as its largest
+ * upload, often a whole window. They live in the driver's mapped memory,
+ * which counts toward the process's resident set.
+ */
+void vk_canvas_trim(struct vk_canvas *c)
+{
+	if (!c || vk_present_wait(c->present, UINT64_MAX) != VK_SUCCESS)
+		return;
+	for (uint32_t i = 0; i < VK_PRESENT_SLOTS; i++) {
+		vk_buffer_destroy(c->ctx, &c->staging[i].buffer);
+		c->staging[i].capacity = 0;
+	}
+}
+
 void vk_canvas_close(struct vk_canvas *c)
 {
 	if (!c)

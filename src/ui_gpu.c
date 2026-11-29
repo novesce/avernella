@@ -4,6 +4,7 @@
 #include <glib.h>
 
 static void *module, *state;
+static SDL_Window *suspended;
 static const struct gpu_backend *api;
 static const struct gpu_dmabuf_backend *dmabuf;
 static struct gpu_device_info device;
@@ -34,6 +35,7 @@ void ui_gpu_close(void)
 	if (state)
 		api->close(state);
 	state = NULL;
+	suspended = NULL;
 	api = NULL;
 	dmabuf = NULL;
 	device = (struct gpu_device_info){ 0 };
@@ -41,6 +43,53 @@ void ui_gpu_close(void)
 	if (module)
 		dlclose(module);
 	module = NULL;
+}
+
+static void query_device(void)
+{
+	const struct gpu_device_query *query =
+		dlsym(module, "avernella_gpu_device_v1");
+	const struct gpu_drm_query *drm = dlsym(module, "avernella_gpu_drm_v1");
+
+	dmabuf = dlsym(module, "avernella_gpu_dmabuf_v1");
+	if (query)
+		query->get(state, &device);
+	if (drm)
+		render_minor = drm->render_minor(state);
+}
+
+/*
+ * While the window is hidden, the renderer gives back its device: the
+ * swapchain, upload buffers and pipelines, the Vulkan instance, and with
+ * it the loader's driver libraries. The module and the window stay.
+ */
+bool ui_gpu_suspend(SDL_Window *window)
+{
+	if (!state || !window)
+		return false;
+	api->close(state);
+	state = NULL;
+	suspended = window;
+	return true;
+}
+
+bool ui_gpu_suspended(void)
+{
+	return suspended != NULL;
+}
+
+/* Opens the renderer on the same window again. */
+bool ui_gpu_resume(void)
+{
+	SDL_Window *window = suspended;
+
+	suspended = NULL;
+	if (!window || !api)
+		return state != NULL;
+	state = api->open(window, !g_strcmp0(g_getenv("LINE_RENDER_LOG"), "1"));
+	if (state)
+		query_device();
+	return state != NULL;
 }
 
 static bool load_module(void)
@@ -80,16 +129,7 @@ SDL_Window *ui_gpu_window(const char *title, int x, int y, int w, int h,
 		if (window)
 			state = api->open(window, log);
 		if (state) {
-			const struct gpu_device_query *query =
-				dlsym(module, "avernella_gpu_device_v1");
-			const struct gpu_drm_query *drm =
-				dlsym(module, "avernella_gpu_drm_v1");
-
-			dmabuf = dlsym(module, "avernella_gpu_dmabuf_v1");
-			if (query)
-				query->get(state, &device);
-			if (drm)
-				render_minor = drm->render_minor(state);
+			query_device();
 			return window;
 		}
 		if (log)
@@ -100,6 +140,15 @@ SDL_Window *ui_gpu_window(const char *title, int x, int y, int w, int h,
 			SDL_DestroyWindow(window);
 	}
 	return SDL_CreateWindow(title, x, y, w, h, flags);
+}
+
+void ui_gpu_trim(void)
+{
+	const struct gpu_memory_query *memory =
+		state ? dlsym(module, "avernella_gpu_memory_v1") : NULL;
+
+	if (memory)
+		memory->trim(state);
 }
 
 void ui_gpu_size(int *w, int *h)

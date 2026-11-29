@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_instance.h"
+#include "line.h"
 #include <errno.h>
 #include <linux/sockios.h>
 #include <fcntl.h>
@@ -236,8 +237,8 @@ gboolean ui_instance_watch(Uint32 event, GError **error)
 		return FALSE;
 	}
 	instance.event = event;
-	instance.thread =
-		g_thread_try_new("avernella-launch", watch_launch, NULL, error);
+	instance.thread = line_thread_new("avernella-launch", watch_launch,
+					  NULL, LINE_STACK_DBUS, error);
 	return instance.thread != NULL;
 }
 

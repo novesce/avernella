@@ -40,6 +40,7 @@ Optional pieces, each detected automatically:
 | Hardware VP8 calls | FFmpeg development headers for `libavcodec` and `libavutil` (Ubuntu packages `libavcodec-dev libavutil-dev`, Arch package `ffmpeg`) | libvpx handles calls in software. Set `CALL_HWCODECS=0` to disable the FFmpeg call backends. The older `CALL_HWDECODE=0` switch also works. |
 | Jetson VP8 encoder | On AArch64 the build detects `gstreamer-app-1.0` and `gstreamer-video-1.0`. Jetson Nano and TX2 use the JetPack `nvvidconv` and `nvv4l2vp8enc` plugins. | The other encoders remain available. Set `CALL_VP8_JETSON=0` to omit the Jetson backend. |
 | In-app video player | `mpv` headers to build (Ubuntu `libmpv-dev`, Fedora `mpv-devel`, Arch `mpv`); `libmpv.so.2` at run time, loaded with `dlopen()` | Video attachments open in an `ffplay` window instead, also when a build with the player runs without `libmpv.so.2`. Set `MEDIA_PLAYER=0` to build without the player. |
+| Worker event loop on io_uring (optional) | `liburing` (Ubuntu `liburing-dev`, Fedora `liburing-devel`, Arch `liburing`). Without it the worker uses `poll()` |
 | FFmpeg | `ffmpeg`, `ffplay`, `ffprobe` executables | No camera video messages, and the recording and player tests skip or fail. Without the libraries above, no video playback. |
 | XDG desktop portal | `xdg-desktop-portal` with a backend for your desktop | The attachment chooser, screenshots and screen sharing are unavailable. |
 
@@ -176,6 +177,16 @@ The client finds its helpers at run time, beside its own executable or in `../li
 
 Arch Linux and CachyOS users can install the prebuilt [avernella-bin](https://aur.archlinux.org/packages/avernella-bin) package from the AUR.
 
+On Fedora, [`packaging/fedora/avernella.spec`](../../packaging/fedora/avernella.spec) builds an RPM against Fedora's own libraries, so DNF resolves its dependencies. The **Build Fedora RPM** workflow in `.github/workflows/fedora-rpm.yml` builds it in `fedora:44` and `fedora:45` containers on every push and pull request, runs the offline tests the spec lists in `%check`, installs the package, checks that `ldd /usr/bin/avernella` finds every library, and uploads the `.rpm` as a workflow artifact. To build it yourself on Fedora:
+
+```sh
+sudo dnf install rpm-build dnf5-plugins
+sudo dnf builddep packaging/fedora/avernella.spec
+mkdir -p ~/rpmbuild/SOURCES
+git archive --prefix=avernella-0.1/ -o ~/rpmbuild/SOURCES/avernella-0.1.tar.gz HEAD
+rpmbuild -bb packaging/fedora/avernella.spec
+```
+
 ## Environment variables
 
 None are needed for normal use. They exist for debugging, tuning and testing.
@@ -193,6 +204,7 @@ None are needed for normal use. They exist for debugging, tuning and testing.
 | `LINE_CALL_PDTP_DUMP=<dir>` | With `LINE_CALL_DEBUG=1`, stores raw LINE and PLANET stream data in an existing owner-only directory (mode 0700) | `call.c` |
 | `LINE_RENDER_LOG=1` | Says which renderer was chosen and why fallbacks happened | `ui_gpu.c`, `ui_draw.c` |
 | `LINE_DEBUG_SANDBOX=1` | Prints which sandbox and memory-hardening layers are active, once for the UI and once for the worker: `line-sandbox worker no-dump=1 no-new-privs=1 seccomp=1 landlock-net=1 landlock-signal=1 mdwe=1 seal=1(513) shadow-stack=1 memory-tagging=0 heap-wipe=1 guard-pages=1` | `sandbox.c` |
+| `LINE_DEBUG_MEMORY=1` | Prints `line-memory <process> <why> rss=… pss=… pss_anon=… pss_file=… swap=…` from each process's own `/proc/self/smaps_rollup` at start, after trims and on `SIGUSR2` (`kill -USR2 <pid>`; the worker reads it with a signalfd, as it is not dumpable). `2` also lists the 30 largest mappings | `memory.c` |
 
 ### Behavior
 
@@ -201,6 +213,10 @@ None are needed for normal use. They exist for debugging, tuning and testing.
 | `LINE_EXPERIMENTAL_VIDEO=0` | Turns off video calls (voice still works) |
 | `LINE_DISABLE_SANDBOX=1` | Starts the worker without its sandbox and memory hardening, and the UI without its own, for example to attach `gdb` or `strace` to the worker. A comma-separated list leaves out only the named layers: `seccomp`, `landlock`, `mdwe`, `seal`, `shstk`, `mte`, `wipe`, `guard` |
 | `LINE_DISABLE_UDP_BATCH=1` | Sends and receives call media one datagram per system call instead of with `sendmmsg`, `recvmmsg` and `UDP_SEGMENT` |
+| `LINE_DISABLE_IO_URING=1` | Runs the worker's main loop on `poll()` instead of its restricted io_uring ring |
+| `LINE_DISABLE_MEMORY_PRESSURE=1` | Ignores memory pressure stalls (`/proc/pressure/memory`); caches are freed only when the window is hidden |
+| `LINE_MALLOC=default` | Keeps glibc's malloc settings instead of one arena and a 16 KiB mmap threshold, to compare memory use |
+| `DISABLE_MANGOHUD` | Avernella sets it to `1` at start, so MangoHud's implicit Vulkan layer never hooks its devices |
 | `LINE_NOISE_SUPPRESSION=0` | Sends the raw microphone, without RNNoise |
 | `LINE_CALL_FEEDBACK=0` | Stops sending video retransmission requests, receiver reports and REMB in one-to-one calls, for troubleshooting ([Bad networks](calls.md#8-bad-networks)) |
 | `LINE_CALL_DSCP=0` | Sends call packets without the DSCP marks (EF for voice, AF41 for video) |
@@ -212,7 +228,7 @@ None are needed for normal use. They exist for debugging, tuning and testing.
 | `LINE_SHARE_WIDTH`, `LINE_SHARE_HEIGHT`, `LINE_SHARE_FPS`, `LINE_SHARE_KBPS` | Caps on screen-share capture and encoding |
 | `LINE_SHARE_TRANSPORT=presentation` | Sends a screen share as a native PDTP presentation instead of in the video stream (experimental) |
 | `LINE_DISABLE_TRAY=1` | Closing the window quits instead of hiding to the tray |
-| `LINE_VIDEO_HWDEC=0` | The video player decodes in software instead of VA-API or NVDEC; another value names mpv's decoder, such as `vaapi-copy` or `nvdec-copy` |
+| `LINE_VIDEO_HWDEC=0` | The video player decodes in software instead of NVDEC or VA-API; another value names mpv's decoder list, such as `vaapi-copy` or `nvdec-copy` |
 | `LINE_VIDEO_AO=null` | The video player plays its sound to mpv's null output (tests) |
 | `LINE_SAVE_DIALOG=builtin` | Saves through Avernella's own folder dialog instead of the desktop's |
 | `LINE_REDUCE_MOTION=1` | Turns off animation (overrides the desktop setting) |

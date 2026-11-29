@@ -242,6 +242,95 @@ static gboolean mp4_video(GBytes *bytes)
 	return !remaining && ftyp && video && mdat;
 }
 
+/*
+ * The first sample description of a track names its codec: version and
+ * flags, the entry count, then the entry's size and format.
+ */
+static const guint8 *track_codec(const guint8 *mdia, gsize len,
+				 const guint8 **handler)
+{
+	gsize n = len;
+	const guint8 *hdlr = find_box(mdia, &n, "hdlr");
+
+	if (!hdlr || n < 12)
+		return NULL;
+	*handler = hdlr + 8;
+	n = len;
+	const guint8 *minf = find_box(mdia, &n, "minf");
+	const guint8 *stbl = minf ? find_box(minf, &n, "stbl") : NULL;
+	const guint8 *stsd = stbl ? find_box(stbl, &n, "stsd") : NULL;
+
+	return stsd && n >= 16 ? stsd + 12 : NULL;
+}
+
+/* The track header's display size, in 16.16 fixed point. */
+static void track_size(const guint8 *trak, gsize len, J *info)
+{
+	const guint8 *tkhd = find_box(trak, &len, "tkhd");
+	gsize at = tkhd && tkhd[0] == 1 ? 88 : 76;
+
+	if (!tkhd || len < at + 8)
+		return;
+	guint32 width = load_be32(tkhd + at) >> 16;
+	guint32 height = load_be32(tkhd + at + 4) >> 16;
+
+	if (width && height && width <= 16384 && height <= 16384) {
+		json_object_object_add(info, "width",
+				       json_object_new_int64(width));
+		json_object_object_add(info, "height",
+				       json_object_new_int64(height));
+	}
+}
+
+/*
+ * LINE plays H.264 video with AAC sound, or none, as a video message.
+ * Returns the video's MEDIA_CONTENT_INFO, or NULL for any other codec
+ * (HEVC, AV1, VP9, MPEG-4 Part 2, Opus), which then goes as a file that
+ * every client can save and open.
+ */
+static J *h264_video_info(GBytes *video, gsize size)
+{
+	g_autoptr(J) info = NULL;
+	gsize len;
+	const guint8 *data = g_bytes_get_data(video, &len);
+	const guint8 *moov = find_box(data, &len, "moov");
+	struct mp4_box trak;
+
+	if (!moov)
+		return NULL;
+	for (guint i = 0; i < 65536 && next_box(&moov, &len, &trak); i++) {
+		gsize n = trak.len;
+		const guint8 *mdia = memcmp(trak.type, "trak", 4) ?
+					     NULL :
+					     find_box(trak.data, &n, "mdia");
+		const guint8 *handler = NULL;
+		const guint8 *codec = mdia ? track_codec(mdia, n, &handler) :
+					     NULL;
+
+		if (!handler)
+			continue;
+		if (!memcmp(handler, "soun", 4) &&
+		    (!codec || memcmp(codec, "mp4a", 4)))
+			return NULL;
+		if (memcmp(handler, "vide", 4))
+			continue;
+		if (info || !codec ||
+		    (memcmp(codec, "avc1", 4) && memcmp(codec, "avc3", 4)))
+			return NULL;
+		info = obj();
+		json_object_object_add(info, "category",
+				       json_object_new_string("original"));
+		json_object_object_add(info, "fileSize",
+				       json_object_new_int64((gint64)size));
+		json_object_object_add(info, "extension",
+				       json_object_new_string("mp4"));
+		json_object_object_add(info, "animated",
+				       json_object_new_boolean(FALSE));
+		track_size(trak.data, trak.len, info);
+	}
+	return g_steal_pointer(&info);
+}
+
 /* MP4 and QuickTime store the movie timebase in the top-level moov/mvhd. */
 static guint64 video_duration(GBytes *video)
 {
@@ -292,11 +381,30 @@ static J *material_payload(const guint8 material[32], int type,
 	return payload;
 }
 
-/* Consumes its input buffer. */
+/*
+ * Consumes its input buffer. A video message needs a JPEG poster, which
+ * LINE's clients show before playing it; a video without one, or in a
+ * codec LINE does not play, is sent as a file instead.
+ */
 static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
-				const char *filename, int type, GError **error)
+				const char *filename, int type, GBytes *poster,
+				GError **error)
 {
 	g_autoptr(GBytes) original = bytes;
+	g_autoptr(J) video_info = NULL;
+
+	if (type == LINE_MEDIA_VIDEO) {
+		const char *format = poster ? image_format(poster) : NULL;
+
+		video_info =
+			h264_video_info(original, g_bytes_get_size(original));
+		if (!video_info || !video_duration(original) ||
+		    g_strcmp0(format, "jpg") ||
+		    g_bytes_get_size(poster) > LINE_MEDIA_PREVIEW_LIMIT) {
+			g_clear_pointer(&video_info, json_object_put);
+			type = LINE_MEDIA_FILE;
+		}
+	}
 	const char *sid = media_namespace(type);
 
 	if (!sid || !chat || !*chat || !strchr("uc", chat[0]) || s->seq < 0 ||
@@ -333,13 +441,25 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 		OPENSSL_cleanse(material, 32);
 		return NULL;
 	}
-	g_autoptr(J) info = format ? image_info(original, format) : NULL;
+	g_autoptr(J) info = format ? image_info(original, format) :
+				     g_steal_pointer(&video_info);
 	g_autoptr(GBytes) hashes = NULL;
 	g_autoptr(GBytes) encrypted = line_media_encrypt(
 		g_steal_pointer(&original), material,
 		type == LINE_MEDIA_VIDEO ? &hashes : NULL, error);
+	/*
+	 * LINE decrypts the poster with the message's own key, as Avernella
+	 * does when it receives one. Both share a keystream, so LINE's servers
+	 * could combine the two ciphertexts; the poster then reveals as much
+	 * as the start of the video already does to anyone who has the key.
+	 */
+	g_autoptr(GBytes) sealed_poster =
+		encrypted && type == LINE_MEDIA_VIDEO ?
+			line_media_encrypt(g_bytes_ref(poster), material, NULL,
+					   error) :
+			NULL;
 	OPENSSL_cleanse(material, 32);
-	if (!encrypted)
+	if (!encrypted || (type == LINE_MEDIA_VIDEO && !sealed_poster))
 		return NULL;
 	g_autoptr(LineSecret) token = line_obs_token(s, error);
 
@@ -357,16 +477,25 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 					       upload_name, encrypted, error);
 	if (!oid)
 		return NULL;
-	if (format || hashes) {
-		/*
-		 * Reuse the original image ciphertext as its own preview. A distinct
-		 * plaintext encrypted under this same CTR stream would leak data.
-		 */
-		g_autofree char *side_id = g_strconcat(
-			oid, format ? "__ud-preview" : "__ud-hash", NULL);
+	/*
+	 * An image is its own preview: its ciphertext is reused, so no second
+	 * plaintext shares its keystream. A video gets its poster, and the
+	 * digests of its 128 KiB chunks.
+	 */
+	GBytes *preview = format ? encrypted : sealed_poster;
+
+	if (preview) {
+		g_autofree char *side_id =
+			g_strconcat(oid, "__ud-preview", NULL);
 		g_autofree char *stored = line_obs_upload(
-			token, sid, side_id, format ? "preview.jpg" : "hash",
-			format ? encrypted : hashes, error);
+			token, sid, side_id, "preview.jpg", preview, error);
+		if (!stored)
+			return NULL;
+	}
+	if (hashes) {
+		g_autofree char *side_id = g_strconcat(oid, "__ud-hash", NULL);
+		g_autofree char *stored = line_obs_upload(
+			token, sid, side_id, "hash", hashes, error);
 		if (!stored)
 			return NULL;
 	}
@@ -395,7 +524,7 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 }
 
 J *line_send_attachment(Line *s, const char *chat, const char *path, int type,
-			GError **error)
+			GBytes *poster, GError **error)
 {
 	GBytes *original = read_attachment(path, error);
 
@@ -403,7 +532,8 @@ J *line_send_attachment(Line *s, const char *chat, const char *path, int type,
 		return NULL;
 	g_autofree char *basename = g_path_get_basename(path);
 
-	return send_attachment_bytes(s, chat, original, basename, type, error);
+	return send_attachment_bytes(s, chat, original, basename, type, poster,
+				     error);
 }
 
 J *line_forward_attachment(Line *s, const char *chat, J *message,
@@ -421,7 +551,15 @@ J *line_forward_attachment(Line *s, const char *chat, J *message,
 
 	if (!bytes)
 		return NULL;
-	return send_attachment_bytes(s, chat, bytes, name, type, error);
+	/* A forwarded video keeps its poster; without one it goes as a file. */
+	g_autoptr(GBytes) poster =
+		type == LINE_MEDIA_VIDEO ?
+			line_download_video_preview(s, message, NULL) :
+			NULL;
+
+	if (type == LINE_MEDIA_VIDEO && !name)
+		name = g_strdup("video.mp4");
+	return send_attachment_bytes(s, chat, bytes, name, type, poster, error);
 }
 
 static const char *square_media_type(int type)
@@ -547,12 +685,14 @@ J *line_forward_square_attachment(Line *s, const char *chat,
 
 J *line_send_image(Line *s, const char *chat, const char *path, GError **error)
 {
-	return line_send_attachment(s, chat, path, LINE_MEDIA_IMAGE, error);
+	return line_send_attachment(s, chat, path, LINE_MEDIA_IMAGE, NULL,
+				    error);
 }
 
 J *line_send_file(Line *s, const char *chat, const char *path, GError **error)
 {
-	return line_send_attachment(s, chat, path, LINE_MEDIA_FILE, error);
+	return line_send_attachment(s, chat, path, LINE_MEDIA_FILE, NULL,
+				    error);
 }
 
 static J *open_attachment(Line *s, J *message, GError **error)

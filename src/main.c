@@ -29,6 +29,7 @@
 #include "monitor_picker.h"
 #include "sandbox.h"
 #include "sealing.h"
+#include "event_ring.h"
 #include "security/ipc.h"
 #include "security/sandbox.h"
 #include "security/vault.h"
@@ -40,6 +41,7 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/eventfd.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
@@ -2996,6 +2998,43 @@ static J *square_dispatch(struct line_worker *w, const char *method, J *params,
 	return NULL;
 }
 
+/*
+ * The UI's JPEG poster for a video message, base64 in "poster". Anything
+ * malformed or too large is dropped, and the video then goes as a file.
+ */
+static GBytes *request_poster(J *params)
+{
+	const char *encoded = strfield(params, "poster");
+	gsize length = encoded ? strlen(encoded) : 0;
+	gsize size = 0;
+
+	if (!length || length > (LINE_MEDIA_PREVIEW_LIMIT / 3 + 1) * 4)
+		return NULL;
+	guchar *raw = g_base64_decode(encoded, &size);
+
+	if (!size) {
+		g_free(raw);
+		return NULL;
+	}
+	return g_bytes_new_take(raw, size);
+}
+
+/* Descriptors in the worker's main loop (and slots of its event ring). */
+#define WORKER_SLOTS 8
+
+/*
+ * Gives free heap pages back and pages out the worker's library code, when
+ * the window has been hidden for a while or memory runs short. Only file
+ * pages: the worker's own memory holds the session and keys, which must
+ * never reach swap.
+ */
+static void worker_trim(void)
+{
+	line_trim_memory();
+	line_memory_pageout(LINE_PAGEOUT_FILES, NULL);
+	line_memory_report("trim");
+}
+
 static J *dispatch(struct line_worker *w, const char *method, J *params,
 		   GError **error)
 {
@@ -3008,6 +3047,10 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 	/* A saved session can be signed out before it ever finished signing in. */
 	if (!strcmp(method, "logout"))
 		return sign_out(w, error);
+	if (!strcmp(method, "trim_memory")) {
+		worker_trim();
+		return obj();
+	}
 	if (!w->ready)
 		return problem(error, "Sign in to LINE first.");
 	if (!strcmp(method, "foreground")) {
@@ -3803,7 +3846,10 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 				!g_strcmp0(kind, "video") ? LINE_MEDIA_VIDEO :
 				!g_strcmp0(kind, "audio") ? LINE_MEDIA_AUDIO :
 							    LINE_MEDIA_FILE;
-			ack = line_send_attachment(s, chat, path, type, error);
+			g_autoptr(GBytes) poster = request_poster(params);
+
+			ack = line_send_attachment(s, chat, path, type, poster,
+						   error);
 		} else
 			ack = line_message_action(
 				s, id, react ? reaction : NULL, error);
@@ -3921,8 +3967,8 @@ static gpointer fetch_images(gpointer data)
 static gboolean background_ready(struct line_worker *w, GError **error)
 {
 	if (!w->image_thread)
-		w->image_thread =
-			g_thread_try_new("line-images", fetch_images, w, error);
+		w->image_thread = line_thread_new("line-images", fetch_images,
+						  w, LINE_STACK_MEDIA, error);
 	return w->image_thread != NULL;
 }
 
@@ -5090,8 +5136,15 @@ static int worker(int credentials_fd)
 
 		(void)avernella_vault_broker_start(&broker, state_dir);
 	}
+	/* Before the filter, which refuses to create another ring, and
+	 * Landlock, which keeps /proc/pressure out of reach.
+	 */
+	struct line_event_ring *ring = line_event_ring_open(WORKER_SLOTS);
+	int pressure = line_memory_pressure_open();
+
 	/* Before any thread starts, so every later thread inherits it. */
 	line_sandbox_worker();
+	line_memory_debug_start("worker");
 	struct line_worker w = {
 		.dir = -1,
 		.credentials_fd = credentials_fd,
@@ -5126,7 +5179,13 @@ static int worker(int credentials_fd)
 				{ .fd = w.image_wake, .events = POLLIN },
 				{ .fd = -1, .events = POLLIN },
 				{ .fd = w.renewal_timer, .events = POLLIN },
-				{ .fd = line_route_open(), .events = POLLIN } };
+				{ .fd = line_route_open(), .events = POLLIN },
+				{ .fd = line_memory_signal_fd(),
+				  .events = POLLIN },
+				{ .fd = pressure, .events = POLLPRI } };
+
+	G_STATIC_ASSERT(G_N_ELEMENTS(fds) == WORKER_SLOTS);
+	line_event_ring_read_slot(ring, 6, sizeof(struct signalfd_siginfo));
 	for (;;) {
 		int timeout = maintenance_wait(&w);
 
@@ -5136,10 +5195,29 @@ static int worker(int credentials_fd)
 		 */
 		update_peer_reads(&w);
 		fds[3].fd = line_live_sync_fd(w.live);
-		if (poll(fds, G_N_ELEMENTS(fds), timeout) < 0) {
+		if ((ring ? line_event_ring_wait(ring, fds, G_N_ELEMENTS(fds),
+						 timeout) :
+			    poll(fds, G_N_ELEMENTS(fds), timeout)) < 0) {
 			if (errno == EINTR)
 				continue;
-			break;
+			if (!ring)
+				break;
+			/* A ring that fails mid-run hands over to poll(). */
+			g_clear_pointer(&ring, line_event_ring_close);
+			continue;
+		}
+		if (fds[6].revents) {
+			if (ring)
+				line_memory_signal_report();
+			else
+				line_memory_signal_read(fds[6].fd);
+		}
+		if (fds[7].revents & POLLERR) {
+			close(fds[7].fd);
+			fds[7].fd = -1;
+		} else if (fds[7].revents & POLLPRI &&
+			   line_memory_pressure_due()) {
+			worker_trim();
 		}
 		if (fds[0].revents) {
 			static char block[64 * 1024];
@@ -5178,8 +5256,10 @@ static int worker(int credentials_fd)
 		}
 		update_peer_reads(&w);
 	}
-	if (fds[5].fd >= 0)
-		close(fds[5].fd);
+	g_clear_pointer(&ring, line_event_ring_close);
+	for (gsize i = 5; i < G_N_ELEMENTS(fds); i++)
+		if (fds[i].fd >= 0)
+			close(fds[i].fd);
 	line_wire_reader_clear(&wire_in);
 	line_media_clear_staged_fd();
 	line_voice_close();
@@ -5235,9 +5315,15 @@ static gboolean launch_url_arg(const char *arg)
 
 int main(int argc, char **argv)
 {
+	/*
+	 * Before SDL, Vulkan or libmpv: MangoHud's implicit Vulkan layer hooks
+	 * every VkDevice, including the ones FFmpeg makes for decoding, and
+	 * has crashed in vkSetDeviceDispatch there. The worker, FFplay and
+	 * FFmpeg inherit this.
+	 */
+	setenv("DISABLE_MANGOHUD", "1", 1);
 	signal(SIGPIPE, SIG_IGN);
 	umask(0077);
-	line_tune_process();
 	if (argc == 2 && !strcmp(argv[1], "--worker"))
 		return worker(-1);
 	if (argc == 2 && !strcmp(argv[1], "--worker-password"))
@@ -5253,5 +5339,6 @@ int main(int argc, char **argv)
 		fputs("Usage: avernella [--help | LINE_URL]\n", stderr);
 		return 2;
 	}
+	line_memory_debug_start("ui");
 	return line_ui(argc, argv);
 }

@@ -110,6 +110,17 @@ __attribute__((visibility("default")))
 const struct gpu_drm_query avernella_gpu_drm_v1 = { .render_minor =
 							    render_minor };
 
+static void trim(void *state)
+{
+	struct backend *b = state;
+
+	if (b->canvas)
+		vk_canvas_trim(b->canvas);
+}
+
+__attribute__((visibility("default")))
+const struct gpu_memory_query avernella_gpu_memory_v1 = { .trim = trim };
+
 __attribute__((visibility("default")))
 const struct gpu_backend avernella_gpu_v1 = {
 	.open = open_backend,

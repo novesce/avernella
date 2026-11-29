@@ -4202,8 +4202,8 @@ static J *launch_call(struct voice_call *c, GError **e)
 		task->caller = g_strdup(c->info.target);
 	}
 	if (task->wake >= 0)
-		task->thread =
-			g_thread_try_new("line-voice", voice_thread, c, e);
+		task->thread = line_thread_new("line-voice", voice_thread, c,
+					       LINE_STACK_MEDIA, e);
 	if (!task->thread) {
 		if (task->wake >= 0)
 			close(task->wake);

@@ -3,6 +3,9 @@
 #include "ui_lang_table.h"
 
 static const char *const strings[][2] = {
+	{ "Unread messages below (%d)", "아래에 읽지 않은 메시지 (%d개)" },
+	{ "Unread messages (%d)", "읽지 않은 메시지 (%d)" },
+	{ "Preparing the video…", "동영상을 준비하는 중…" },
 	{ "Call", "통화" },
 	{ "Refresh QR", "QR 새로고침" },
 	{ "Refreshing…", "새로고침 중…" },

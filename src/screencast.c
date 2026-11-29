@@ -975,7 +975,8 @@ struct line_screencast *line_screencast_start(unsigned int max_width,
 	c->context = g_main_context_new();
 	c->cancel = g_cancellable_new();
 	if (c->wake >= 0)
-		c->thread = g_thread_try_new("line-screencast", worker, c, e);
+		c->thread = line_thread_new("line-screencast", worker, c,
+					    LINE_STACK_MEDIA, e);
 	if (!c->thread) {
 		if (c->wake >= 0)
 			close(c->wake);

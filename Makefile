@@ -27,6 +27,13 @@ build/state_keyring.o: override CPPFLAGS += $(shell pkg-config --cflags libsecre
 avernella: LDLIBS += $(shell pkg-config --libs libsecret-1)
 endif
 KEYRING_DEFINE := \#define LINE_HAVE_LIBSECRET $(if $(KEYRING_OBJECT),1,0)
+# The worker's main loop runs on a restricted io_uring ring when liburing
+# is installed (src/event_ring.c), and on poll() otherwise.
+URING ?= $(shell pkg-config --exists liburing && echo 1 || echo 0)
+ifeq ($(URING),1)
+build/event_ring.o: override CPPFLAGS += -DLINE_HAVE_LIBURING=1 $(shell pkg-config --cflags liburing)
+avernella: LDLIBS += $(shell pkg-config --libs liburing)
+endif
 CPPFLAGS += -D_GNU_SOURCE -Isrc $(shell pkg-config --cflags $(PKGS))
 ifeq ($(DEBUG),1)
 CFLAGS ?= -Og -g3 -fno-omit-frame-pointer -fasynchronous-unwind-tables
@@ -88,7 +95,7 @@ CFLAGS += $(FORTIFY) $(STACK_CLASH) $(HARDEN)
 endif
 LINK_FLAGS = -fuse-ld=bfd -pie -Wl,--gc-sections,--as-needed,-z,relro,-z,now,-z,separate-code,-z,noexecstack,-O1
 SOURCES = main pair password_login state thrift transport messaging friends groups square square_search sealing media media_crypto obs_http media_io call call_schema call_wire call_audio ui ui_draw ui_media ui_image_view video_record ui_motion ui_pixels emoji ui_emoji ui_apng ui_friends ui_groups ui_openchat
-SOURCES += ui_find stickers camera camera_pixels call_video call_srtp call_fec call_pdtp screencast screencast_dma live_sync net_route tune http_tune
+SOURCES += video_poster ui_find stickers camera camera_pixels call_video call_srtp call_fec call_pdtp screencast screencast_dma live_sync net_route tune memory event_ring http_tune
 SOURCES += call_group call_vp8 call_vp8_device call_vp8_encode udp_batch sandbox gpu_health
 SOURCES += security/ipc security/sandbox security/vault state_crypto offline_store
 SOURCES += screencast_cinnamon monitor_picker ui_monitor_picker
@@ -102,7 +109,7 @@ SOURCES += call_vp8_jetson
 endif
 SOURCES += chat_lists shared_content ui_chat_lists ui_chat_tools ui_shared_content ui_notifications screenshot
 SOURCES += ui_instance ui_tray ui_window file_chooser ui_logo video_play talk_sync flex_asset ui_flex qr_scan profile_image ui_profile rich_message clipboard_paste
-SOURCES += liff liff_url ui_liff chiptune ui_sounds call_denoise ui_gpu_scroll ui_gpu ui_theme ui_lang
+SOURCES += liff liff_url ui_liff chiptune ui_sounds ui_memory call_denoise ui_gpu_scroll ui_gpu ui_theme ui_lang
 # The in-app media player plays through libmpv, opened with dlopen() when
 # the first video plays: only its headers are needed to build. Where
 # libmpv.so.2 is missing at run time, or without the headers, video
@@ -147,12 +154,12 @@ TESTS += build/test-stickers build/test-call-video
 TESTS += build/test-call-group build/test-pdtp
 TESTS += build/test-chat-lists build/test-shared-content build/test-ui-tray build/test-ui-instance
 TESTS += build/test-ui-notifications build/test-file-chooser
-TESTS += build/test-video-play build/test-talk-sync build/test-live-sync
+TESTS += build/test-video-play build/test-video-poster build/test-talk-sync build/test-live-sync
 TESTS += build/test-flex-asset build/test-ui-flex
 ifeq ($(MEDIA_PLAYER),1)
 TESTS += build/test-media-player
 endif
-TESTS += build/test-ui-refresh build/test-ui-chat-refresh
+TESTS += build/test-ui-refresh build/test-ui-chat-refresh build/test-ui-history-text
 TESTS += build/test-ui-worker-stop
 TESTS += build/test-screencast-portal
 TESTS += build/test-monitor-picker build/test-screencast-cinnamon
@@ -162,7 +169,7 @@ TESTS += build/test-profile-image build/test-rich-message build/test-clipboard-p
 TESTS += build/test-ui-liff
 TESTS += build/test-liff build/test-chiptune build/test-denoise build/test-ui-scroll-scene build/test-ui-call-fullscreen
 TESTS += build/test-ui-theme build/test-ui-lang build/test-ui-sounds
-TESTS += build/test-udp-batch build/test-sandbox build/test-security-sandbox build/test-gpu-health
+TESTS += build/test-udp-batch build/test-event-ring build/test-sandbox build/test-security-sandbox build/test-gpu-health
 TESTS += build/test-call-net build/test-call-fec
 
 # The LIFF helpers share the same browser code and IPC.
@@ -324,22 +331,27 @@ build/test-ui-apng: tests/ui_apng.c build/ui_apng.o build/ui_pixels.o
 build/test-emoji: tests/emoji.c build/emoji.o
 build/test-media: tests/media.c build/media.o build/media_crypto.o build/media_io.o build/sealing.o build/thrift.o build/messaging.o build/rich_message.o build/liff_url.o
 build/test-call: LDFLAGS += -Wl,--wrap=SDL_OpenAudioDevice,--wrap=SDL_CloseAudioDevice,--wrap=SDL_QueueAudio,--wrap=SDL_DequeueAudio
-build/test-call: tests/call.c build/call.o build/call_group.o build/call_schema.o build/call_wire.o build/call_audio.o build/call_denoise.o build/call_video.o build/call_srtp.o build/call_pdtp.o build/camera_pixels.o build/media_io.o build/tune.o build/udp_batch.o
+build/test-call: tests/call.c build/call.o build/call_group.o build/call_schema.o build/call_wire.o build/call_audio.o build/call_denoise.o build/call_video.o build/call_srtp.o build/call_pdtp.o build/camera_pixels.o build/media_io.o build/tune.o build/memory.o build/udp_batch.o
 build/test-call-group: tests/call_group.c build/call_group.o build/call_schema.o build/call_wire.o
 build/test-call-fec: tests/call_fec.c build/call_fec.o build/call_srtp.o
 build/test-pdtp: tests/pdtp.c build/call_pdtp.o build/call_srtp.o
 build/test-udp-batch: tests/udp_batch.c build/udp_batch.o
+build/test-event-ring: tests/event_ring.c
+ifeq ($(URING),1)
+build/test-event-ring: private CPPFLAGS += -DLINE_HAVE_LIBURING=1 $(shell pkg-config --cflags liburing)
+build/test-event-ring: private LDLIBS += $(shell pkg-config --libs liburing)
+endif
 build/test-sandbox: tests/sandbox.c build/sandbox.o build/security/sandbox.o build/security/ipc.o build/udp_batch.o
 build/test-security-sandbox: tests/test_sandbox.c build/security/liff_filter.o build/security/sandbox.o build/security/ipc.o build/security/vault.o build/sealing.o build/state.o build/state_crypto.o build/thrift.o
 build/test-gpu-health: tests/gpu_health.c build/gpu_health.o
-build/test-call-video: tests/call_video.c build/call_video.o build/call_srtp.o build/call_schema.o build/call_wire.o build/screencast.o build/screencast_dma.o build/screencast_cinnamon.o build/monitor_picker.o build/camera_pixels.o build/tune.o
+build/test-call-video: tests/call_video.c build/call_video.o build/call_srtp.o build/call_schema.o build/call_wire.o build/screencast.o build/screencast_dma.o build/screencast_cinnamon.o build/monitor_picker.o build/camera_pixels.o build/tune.o build/memory.o
 build/test-call build/test-call-video: build/call_fec.o
 # Bad-network harness: a virtual clock and simulated audio devices.
 build/test-call-net: private LDFLAGS += -Wl,--wrap=line_denoise_new,--wrap=g_get_monotonic_time,--wrap=SDL_InitSubSystem,--wrap=SDL_OpenAudioDevice,--wrap=SDL_CloseAudioDevice,--wrap=SDL_PauseAudioDevice,--wrap=SDL_ClearQueuedAudio,--wrap=SDL_QueueAudio,--wrap=SDL_GetQueuedAudioSize,--wrap=SDL_DequeueAudio
-build/test-call-net: tests/call_net.c build/call_fec.o build/call_video.o build/call_srtp.o build/call_audio.o build/test-call_denoise.o build/camera_pixels.o build/tune.o
+build/test-call-net: tests/call_net.c build/call_fec.o build/call_video.o build/call_srtp.o build/call_audio.o build/test-call_denoise.o build/camera_pixels.o build/tune.o build/memory.o
 build/test-screencast-portal: private LDFLAGS += -Wl,--wrap=pw_stream_queue_buffer
 build/test-screencast-portal: private CFLAGS += -Wno-pedantic
-build/test-screencast-portal: tests/screencast_portal.c build/screencast.o build/screencast_dma.o build/camera_pixels.o
+build/test-screencast-portal: tests/screencast_portal.c build/screencast.o build/screencast_dma.o build/camera_pixels.o build/memory.o
 ifeq ($(CALL_VP8_JETSON),1)
 build/call_vp8_jetson.o: private CPPFLAGS += $(shell pkg-config --cflags $(JETSON_PKGS))
 avernella build/test-call build/test-call-video build/test-call-net: private LDLIBS += $(shell pkg-config --libs $(JETSON_PKGS))
@@ -359,7 +371,7 @@ TESTS += build/test-vp8-dma
 build/test-vp8-dma: private CPPFLAGS += $(shell pkg-config --cflags $(CALL_HWDECODE_PKGS))
 build/test-vp8-dma: private LDLIBS += $(shell pkg-config --libs $(CALL_HWDECODE_PKGS))
 build/test-vp8-dma: private LDFLAGS += -Wl,--wrap=av_hwframe_map
-build/test-vp8-dma: tests/call_vp8_dma.c build/call_vp8_dma.o
+build/test-vp8-dma: tests/call_vp8_dma.c build/call_vp8_dma.o build/memory.o
 avernella build/test-call build/test-call-video build/test-call-net: build/call_vp8_dma.o
 build/call_vp8_dma.o: private CPPFLAGS += $(shell pkg-config --cflags $(CALL_HWDECODE_PKGS))
 build/call_vp8.o build/call_vp8_encode.o build/test-call_vp8_encode.o build/test-call-video: private CPPFLAGS += $(shell pkg-config --cflags $(CALL_HWDECODE_PKGS))
@@ -419,8 +431,9 @@ build/test-ui-lang: tests/ui_lang.c $(UI_LANG_OBJECTS)
 build/test-audio: LDFLAGS += -Wl,--wrap=SDL_QueueAudio,--wrap=SDL_GetQueuedAudioSize,--wrap=SDL_DequeueAudio
 build/test-audio: tests/call_audio.c build/call_audio.o build/call_srtp.o build/call_denoise.o
 build/test-video-record: CPPFLAGS += -DLINE_RECORD_TEST
-build/test-video-record: tests/video_record.c src/video_record.c src/gpu_health.c
-build/test-video-play: tests/video_play.c build/video_play.o
+build/test-video-record: tests/video_record.c src/video_record.c src/gpu_health.c build/memory.o
+build/test-video-play: tests/video_play.c build/video_play.o build/memory.o
+build/test-video-poster: tests/video_poster.c build/video_poster.o
 build/test-media-io: tests/media_io.c build/media_io.o
 build/test-obs: LDFLAGS += -Wl,--wrap=curl_easy_setopt,--wrap=curl_easy_perform,--wrap=curl_easy_getinfo
 build/test-obs: tests/obs_http.c build/obs_http.o build/http_tune.o
@@ -433,7 +446,7 @@ build/test-friends: tests/friends.c build/friends.o build/thrift.o
 build/test-liff: tests/liff.c build/liff.o build/liff_url.o build/thrift.o
 build/test-chiptune: tests/chiptune.c build/chiptune.o
 build/test-ui-sounds: private LDFLAGS += -Wl,--wrap=SDL_OpenAudioDevice,--wrap=SDL_CloseAudioDevice,--wrap=SDL_PauseAudioDevice
-build/test-ui-sounds: tests/ui_sounds.c build/ui_sounds.o build/chiptune.o
+build/test-ui-sounds: tests/ui_sounds.c build/ui_sounds.o build/chiptune.o build/memory.o
 build/test-denoise: tests/call_denoise.c build/call_denoise.o
 build/test-profile-image: tests/profile_image.c build/profile_image.o build/media_io.o
 build/test-rich-message: tests/rich_message.c build/rich_message.o build/liff_url.o
@@ -444,10 +457,10 @@ build/test-square: tests/square.c build/square.o build/square_search.o build/gro
 build/test-chat-lists: tests/chat_lists.c build/chat_lists.o
 build/test-shared-content: LDFLAGS += -Wl,--wrap=curl_easy_setopt,--wrap=curl_easy_perform,--wrap=curl_easy_getinfo
 build/test-shared-content: tests/shared_content.c build/shared_content.o build/http_tune.o
-build/test-ui-instance: tests/ui_instance.c build/ui_instance.o
-build/test-ui-tray: tests/ui_tray.c build/ui_tray.o build/ui_logo.o build/ui_pixels.o $(UI_WINDOW_OBJECTS) $(UI_LANG_OBJECTS)
+build/test-ui-instance: tests/ui_instance.c build/ui_instance.o build/memory.o
+build/test-ui-tray: tests/ui_tray.c build/ui_tray.o build/ui_logo.o build/ui_pixels.o $(UI_WINDOW_OBJECTS) $(UI_LANG_OBJECTS) build/memory.o
 build/test-file-chooser: tests/file_chooser.c build/file_chooser.o
-build/test-ui-notifications: tests/ui_notifications.c build/ui_notifications.o $(UI_LANG_OBJECTS)
+build/test-ui-notifications: tests/ui_notifications.c build/ui_notifications.o $(UI_LANG_OBJECTS) build/memory.o
 build/test-ui-friends: tests/ui_friends.c build/ui_friends.o build/ui_motion.o build/ui_theme.o $(UI_LANG_OBJECTS)
 build/test-ui-read: tests/ui_read.c
 build/test-stickers: tests/stickers.c build/stickers.o build/thrift.o
@@ -457,7 +470,7 @@ build/test-password-login: tests/password_login.c build/password_login.o
 build/test-transport: LDFLAGS += -Wl,--wrap=curl_easy_setopt,--wrap=curl_easy_perform,--wrap=curl_easy_getinfo,--wrap=curl_slist_free_all
 build/test-transport: tests/transport.c build/transport.o build/thrift.o build/http_tune.o build/sandbox.o build/security/sandbox.o build/security/ipc.o
 build/test-talk-sync: tests/talk_sync.c build/talk_sync.o build/thrift.o
-build/test-live-sync: tests/live_sync.c build/live_sync.o build/talk_sync.o
+build/test-live-sync: tests/live_sync.c build/live_sync.o build/talk_sync.o build/memory.o
 build/test-flex-asset: LDFLAGS += -Wl,--wrap=curl_easy_setopt,--wrap=curl_easy_perform,--wrap=curl_easy_getinfo
 build/test-flex-asset: tests/flex_asset.c build/flex_asset.o build/http_tune.o
 build/test-ui-flex: tests/ui_flex.c build/ui_flex.o build/liff_url.o $(UI_LANG_OBJECTS)
@@ -469,36 +482,37 @@ $(TESTS):
 build/render-bench build/test-ui-call-fullscreen: private LDFLAGS += -Wl,--wrap=SDL_RenderPresent
 build/test-ui-call-fullscreen build/test-ui-refresh: private LDFLAGS += -Wl,--wrap=ui_rpc
 build/test-ui-refresh: tests/ui_refresh.c build/ui_gpu.o
+build/test-ui-history-text: tests/ui_history_text.c build/ui_gpu.o build/tune.o
 build/test-ui-image-overlay: private LDFLAGS += -Wl,--wrap=ui_rpc
 build/test-ui-image-overlay: tests/ui_image_overlay.c build/ui_gpu.o
 build/test-ui-image-overlay: private CPPFLAGS += -Ibuild
 build/test-ui-image-overlay: | build/media_player_config.h
 build/test-ui-call-fullscreen: tests/ui_call_fullscreen.c build/ui_gpu.o
 build/test-ui-chat-refresh: private LDFLAGS += -Wl,--wrap=SDL_PollEvent
-build/test-ui-chat-refresh: tests/ui_chat_refresh.c build/ui_gpu.o build/tune.o
+build/test-ui-chat-refresh: tests/ui_chat_refresh.c build/ui_gpu.o build/tune.o build/memory.o
 build/test-ui-liff: private LDFLAGS += -Wl,--wrap=readlink
-build/test-ui-liff: tests/ui_liff.c build/ui_liff.o build/liff_url.o
+build/test-ui-liff: tests/ui_liff.c build/ui_liff.o build/liff_url.o build/memory.o
 build/test-ui-worker-stop: private LDFLAGS += -Wl,--wrap=SDL_PollEvent,--wrap=waitpid
-build/test-ui-worker-stop: tests/ui_worker_stop.c build/ui_gpu.o build/tune.o
+build/test-ui-worker-stop: tests/ui_worker_stop.c build/ui_gpu.o build/tune.o build/memory.o
 build/test-monitor-picker: private LDFLAGS += -Wl,--wrap=SDL_WaitEvent
 build/test-monitor-picker: tests/monitor_picker.c build/monitor_picker.o build/ui_monitor_picker.o build/ui_theme.o $(UI_LANG_OBJECTS)
-build/test-screencast-cinnamon: tests/screencast_cinnamon.c build/screencast_cinnamon.o
-build/test-ui-scroll-scene: tests/ui_scroll_scene.c build/tune.o
+build/test-screencast-cinnamon: tests/screencast_cinnamon.c build/screencast_cinnamon.o build/memory.o
+build/test-ui-scroll-scene: tests/ui_scroll_scene.c build/tune.o build/memory.o
 build/test-ui-scroll-scene: private LDFLAGS += -Wl,--wrap=g_get_monotonic_time
 build/render-bench: tests/render_bench.c build/ui_gpu.o
 UI_FIXTURE_TARGETS = build/render-bench build/test-ui-call-fullscreen build/test-ui-scroll-scene build/test-ui-refresh
 UI_FIXTURE_TARGETS += build/test-ui-chat-refresh build/test-ui-image-overlay
-UI_FIXTURE_TARGETS += build/test-ui-worker-stop
+UI_FIXTURE_TARGETS += build/test-ui-worker-stop build/test-ui-history-text
 ifeq ($(MEDIA_PLAYER),1)
 build/media_player.o build/test-media-player: private CPPFLAGS += $(shell pkg-config --cflags $(MEDIA_PLAYER_PKGS))
-build/test-media-player: tests/media_player.c build/media_player.o build/camera_pixels.o
+build/test-media-player: tests/media_player.c build/media_player.o build/camera_pixels.o build/memory.o
 avernella $(UI_FIXTURE_TARGETS): build/media_player.o
 endif
 $(UI_FIXTURE_TARGETS): build/ui.o build/gpu_health.o build/ui_draw.o build/ui_media.o build/video_record.o build/ui_motion.o build/ui_pixels.o build/ui_emoji.o build/ui_apng.o build/ui_friends.o build/ui_groups.o build/ui_openchat.o build/ui_find.o
-$(UI_FIXTURE_TARGETS): build/ui_chat_lists.o build/chat_lists.o build/ui_chat_tools.o build/ui_shared_content.o build/ui_notifications.o build/ui_tray.o build/ui_instance.o build/video_play.o build/ui_flex.o build/flex_asset.o build/qr_scan.o
+$(UI_FIXTURE_TARGETS): build/video_poster.o build/ui_chat_lists.o build/chat_lists.o build/ui_chat_tools.o build/ui_shared_content.o build/ui_notifications.o build/ui_tray.o build/ui_instance.o build/video_play.o build/ui_flex.o build/flex_asset.o build/qr_scan.o
 $(filter-out build/test-ui-scroll-scene,$(UI_FIXTURE_TARGETS)): build/screenshot.o
 $(UI_FIXTURE_TARGETS): build/ui_image_view.o build/camera_pixels.o build/media_io.o build/ui_profile.o build/clipboard_paste.o build/ui_liff.o build/liff_url.o
-$(UI_FIXTURE_TARGETS): $(UI_WINDOW_OBJECTS) build/file_chooser.o
+$(UI_FIXTURE_TARGETS): $(UI_WINDOW_OBJECTS) build/file_chooser.o build/memory.o build/ui_memory.o
 $(UI_FIXTURE_TARGETS): build/ui_sounds.o build/chiptune.o build/ui_gpu_scroll.o build/ui_logo.o build/ui_theme.o build/sandbox.o build/security/sandbox.o build/security/ipc.o $(UI_LANG_OBJECTS)
 build/render-bench:
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(LINK_FLAGS) $^ $(LDLIBS) -o $@
@@ -515,7 +529,7 @@ bench-calls: build/test-call-net build/test-call-video build/test-udp-batch buil
 	./build/test-udp-batch -m perf -r /udp-batch/perf
 	./build/test-call-scheduler -m perf
 
-build/test-call-scheduler: tests/call_scheduler.c build/tune.o
+build/test-call-scheduler: tests/call_scheduler.c build/tune.o build/memory.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(LINK_FLAGS) $^ $(LDLIBS) -o $@
 
 # The main executable loads the native renderer only when opening a window.

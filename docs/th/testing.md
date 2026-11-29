@@ -60,6 +60,7 @@ python3 tests/group_media_apk.py --execute-presentation-codec "/path/to/LINE-26.
 | `test-media-io` | `media_io.c` | lease การปิดผนึก การส่งเฟรม descriptor ของ lease ที่ส่งไปพร้อมบรรทัด JSON (รวมถึงเมื่ออ่านทีละ 1 ไบต์) worker ที่เป็น non-dumpable |
 | `test-gpu-health` | `gpu_health.c` | สถานะของ GPU NVIDIA บนโครงสร้าง sysfs จำลอง (ปกติ ไม่มีไดรเวอร์ ไม่มีอุปกรณ์แสดงผล ส่งต่อให้ VM GPU หายไป ไม่มีไดรเวอร์ NVIDIA) การสลับตอนเริ่มแอป และค่าไดรเวอร์ Vulkan ที่ผู้ใช้ตั้งเอง |
 | `test-udp-batch` | `udp_batch.c` | `sendto`, `sendmmsg`, `UDP_SEGMENT`, `recvfrom` และ `recvmmsg` ผ่าน loopback ส่งดาตาแกรมเดียวกันตามลำดับเดิม การถอยกลับเมื่อเคอร์เนลปฏิเสธ `UDP_SEGMENT` และภายใต้ตัวกรอง seccomp ที่ปฏิเสธ `sendmmsg` กับ `recvmmsg` เครื่องหมาย DSCP ที่อ่านกลับด้วย `IP_RECVTOS` และเวลา CPU ต่อดาตาแกรมด้วย `-m perf` |
+| `test-event-ring` | `event_ring.c` | ลูป io_uring ของ worker ทำงานเหมือน `poll()` (level-triggered หมดเวลา และเปลี่ยน descriptor ขณะรออยู่) อ่านข้อมูลจาก signalfd ลงบัฟเฟอร์ที่ลงทะเบียน และปฏิเสธ `NOP`, `OPENAT`, `CONNECT`, descriptor ที่ไม่ได้ลงทะเบียน และคำสั่งลงทะเบียนอื่น ข้ามเทสต์เมื่อไม่มี io_uring |
 | `test-sandbox` | `sandbox.c` | ในโปรเซสลูก: สิ่งที่แซนด์บ็อกซ์ของ worker ปฏิเสธ (exec, namespace, ptrace, io_uring, clone3, BPF, ioctl ที่พิมพ์ใส่เทอร์มินัล รวมถึงเมื่อตั้งบิตสูงไว้, การรอรับ TCP, สัญญาณไปข้างนอก) การครอบคลุมเธรดที่เริ่มไว้ก่อน การที่เธรด fork, memfd, UDP แบบรวมชุด และ TCP ขาออกยังใช้ได้ `LINE_DISABLE_SANDBOX=1` และการใช้ซ้ำสองครั้ง |
 | `test-friends` | `friends.c` | การค้นหา การเพิ่ม รายชื่อและการแบ่งหน้า รายการโปรด ชื่อ การซ่อนและบล็อก คำขอ การ์ด |
 | `test-groups` | `groups.c` | การสร้าง การตรวจก่อนเชิญ สมาชิก คำเชิญ การเปลี่ยนชื่อ ลิงก์ การออกจากกลุ่ม |
@@ -75,6 +76,7 @@ python3 tests/group_media_apk.py --execute-presentation-codec "/path/to/LINE-26.
 | `test-live-sync` | `live_sync.c` | เธรด long poll การรวมชุด การหมุนเวียนโทเค็น และการกู้คืนการเชื่อมต่อเมื่อ revision เท่าเดิม |
 | `test-ui-chat-refresh` | `ui_chat_refresh.c` | ใช้หน้าต่างแชทแบบไม่แสดงผลกับ worker จำลอง ทดสอบการรีเฟรชอัตโนมัติและการกดรีเฟรช ตรวจว่าข้อความร่างและหน้าข้อความย้อนหลังยังคงอยู่เมื่อเชื่อมต่ออีกครั้ง |
 | `test-ui-refresh` | `ui_refresh.c` | ลองโหลดรูป Flex ที่เคยล้มเหลว ตรวจพิกเซลของรูปที่ถอดรหัสแล้ว และทดสอบทั้งข้อผิดพลาดที่มาช้ากับไฟล์รูปที่เสียหาย |
+| `test-ui-history-text` | `ui.c`, `ui_draw.c` | Backspace กับกลุ่มอักษรไทย ลำดับอีโมจิ และธง เส้นแบ่งข้อความที่ยังไม่ได้อ่านกับปุ่มเม็ดยา และการเลือกคำและบรรทัดในบับเบิลกับสิ่งที่ คัดลอก ได้ไป |
 | `test-call` | `call.c` | การโทรครบสายกับ fixture relay ในเครื่อง (ห่อเสียงของ SDL) |
 | `test-call-video` | `call_video.c` | VP8 ผ่าน EVS3 และ SRTP การสูญหาย ลำดับสลับ การเล่นซ้ำ keyframe descriptor |
 | `test-screencast-portal` | `screencast.c` | ทดสอบการเลือกพอร์ทัล การปฏิเสธสิทธิ์ การยกเลิก และเงื่อนไขที่จะใช้ตัวเลือกจอของ Cinnamon ผ่าน D-Bus แยกสำหรับการทดสอบ |
@@ -86,6 +88,7 @@ python3 tests/group_media_apk.py --execute-presentation-codec "/path/to/LINE-26.
 | `test-denoise` | `call_denoise.c` | RNNoise กับเสียงสังเคราะห์ |
 | `test-video-record` | `video_record.c` | อัดภาพและเสียงสังเคราะห์ ตรวจด้วย ffprobe การยกเลิก การเก็บกวาด |
 | `test-video-play` | `video_play.c` | การจัดการโปรเซสเล่นวิดีโอ |
+| `test-video-poster` | `video_poster.c` | FFmpeg สร้างภาพตัวอย่าง JPEG จากคลิปที่สร้างขึ้น (libx264 หรือ MPEG-4 เมื่อ FFmpeg ไม่มี libx264) ปฏิเสธไฟล์ที่ไม่ใช่วิดีโอ และแจ้งเมื่อไม่มี FFmpeg |
 | `test-media-player` | `media_player.c` | เมื่อไม่มี `libmpv.so.2` ตรวจเพียงว่าการเปิดล้มเหลวด้วย `G_IO_ERROR_NOT_SUPPORTED` เมื่อมี จะตรวจ libmpv ที่ถอดรหัสด้วยซอฟต์แวร์และส่งเสียงไปยังเอาต์พุตว่าง (`LINE_VIDEO_AO=null`): ภาพเป็น I420 เสียง การหยุดชั่วคราว การเลื่อนตำแหน่ง จุดจบของคลิปและการเล่นซ้ำ การย่อเป็น 1920 × 1080 คลิปจากโทรศัพท์ที่ส่งค่าการหมุนให้ตัวแสดงผล ตำแหน่งที่ไม่ขยับขณะหยุดชั่วคราว สีพื้นที่ตรงกับ BT.601 ช่วงจำกัดภายใน 3 ระดับ ไฟล์เสีย descriptor ที่ไม่ถูกต้อง และคลิปที่เสียงเริ่มหลังภาพหนึ่งวินาทียังเล่นจนจบ |
 | `test-profile-image` | `profile_image.c` | การครอป การย่อ ความโปร่งใส ผลลัพธ์ JPEG |
 | `test-clipboard-paste` | `clipboard_paste.c` | การเตรียมรูปที่วาง |

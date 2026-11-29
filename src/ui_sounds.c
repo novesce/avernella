@@ -8,6 +8,7 @@
  * until a request, or until it can close the device after the last effect.
  */
 #include "ui_sounds.h"
+#include "line.h"
 #include "ui_chat_lists.h"
 #include <SDL.h>
 #include <string.h>
@@ -181,8 +182,9 @@ static void request(enum chip_sound sound, gboolean loop)
 		ui_sound_init();
 		if (!control.audio_init)
 			goto out;
-		control.thread = g_thread_try_new("avernella-sound", playback,
-						  NULL, NULL);
+		control.thread = line_thread_new("avernella-sound", playback,
+						 NULL, LINE_STACK_NETWORK,
+						 NULL);
 		if (!control.thread)
 			goto out;
 	}

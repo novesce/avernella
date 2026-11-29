@@ -26,7 +26,7 @@ struct expected_video {
 	GBytes *reply;
 };
 
-static GBytes *object, *sidecar, *preview_blob;
+static GBytes *object, *sidecar, *preview_blob, *poster_upload;
 static J *sent;
 static const struct expected_video *video_route;
 static int sent_count, upload_count, download_count, preview_count, token_count;
@@ -101,6 +101,13 @@ char *line_obs_upload(const char *token, const char *sid, const char *oid,
 		g_set_error_literal(error, LINE_ERROR, 1,
 				    "Fixture rejected sidecar");
 		return NULL;
+	}
+	if (!strcmp(sid, "emv") && g_str_has_suffix(oid, "__ud-preview")) {
+		g_assert_cmpstr(oid, ==, "fixture-object__ud-preview");
+		g_assert_cmpstr(name, ==, "preview.jpg");
+		g_clear_pointer(&poster_upload, g_bytes_unref);
+		poster_upload = g_bytes_ref(encrypted);
+		return g_strdup(oid);
 	}
 	if (!strcmp(sid, "emi")) {
 		g_assert_cmpstr(oid, ==, "fixture-object__ud-preview");
@@ -440,6 +447,133 @@ static void video_preview(Line *s)
 	g_clear_pointer(&preview_blob, g_bytes_unref);
 }
 
+static void put_box(GByteArray *out, const char *type, const guint8 *body,
+		    gsize len)
+{
+	guint32 size = GUINT32_TO_BE((guint32)(8 + len));
+
+	g_byte_array_append(out, (const guint8 *)&size, 4);
+	g_byte_array_append(out, (const guint8 *)type, 4);
+	if (len)
+		g_byte_array_append(out, body, len);
+}
+
+static GByteArray *wrap_box(const char *type, GByteArray *body)
+{
+	GByteArray *out = g_byte_array_new();
+
+	put_box(out, type, body->data, body->len);
+	g_byte_array_unref(body);
+	return out;
+}
+
+/* One track: tkhd with a display size, hdlr and one sample description. */
+static GByteArray *mp4_track(const char *handler, const char *codec)
+{
+	guint8 tkhd[84] = { 0 }, hdlr[25] = { 0 }, stsd[24] = { 0 };
+	GByteArray *track = g_byte_array_new(), *media = g_byte_array_new();
+	GByteArray *table = g_byte_array_new();
+
+	tkhd[76] = 0x05; /* 1280.0 in 16.16 fixed point */
+	tkhd[80] = 0x02; /* 720.0 */
+	tkhd[81] = 0xd0;
+	memcpy(hdlr + 8, handler, 4);
+	stsd[7] = 1;
+	stsd[11] = 16;
+	memcpy(stsd + 12, codec, 4);
+	put_box(table, "stsd", stsd, sizeof(stsd));
+	GByteArray *minf = wrap_box("stbl", table);
+
+	minf = wrap_box("minf", minf);
+	put_box(media, "hdlr", hdlr, sizeof(hdlr));
+	g_byte_array_append(media, minf->data, minf->len);
+	g_byte_array_unref(minf);
+	put_box(track, "tkhd", tkhd, sizeof(tkhd));
+	media = wrap_box("mdia", media);
+	g_byte_array_append(track, media->data, media->len);
+	g_byte_array_unref(media);
+	return wrap_box("trak", track);
+}
+
+/* v1 mvhd: 3000 ticks at 2000 ticks per second, then the tracks. */
+static GBytes *mp4_fixture(const char *video, const char *sound)
+{
+	g_autoptr(GBytes) mvhd = unhex("01000000"
+				       "00000000000000000000000000000000"
+				       "000007d00000000000000bb8");
+	GByteArray *movie = g_byte_array_new(), *file = g_byte_array_new();
+	gsize len;
+	const guint8 *body = g_bytes_get_data(mvhd, &len);
+
+	put_box(movie, "mvhd", body, len);
+	for (int i = 0; i < 2; i++) {
+		const char *codec = i ? sound : video;
+
+		if (!codec)
+			continue;
+		GByteArray *track = mp4_track(i ? "soun" : "vide", codec);
+
+		g_byte_array_append(movie, track->data, track->len);
+		g_byte_array_unref(track);
+	}
+	put_box(file, "ftyp", (const guint8 *)"isom\0\0\0\0", 8);
+	movie = wrap_box("moov", movie);
+	g_byte_array_append(file, movie->data, movie->len);
+	g_byte_array_unref(movie);
+	return g_byte_array_free_to_bytes(file);
+}
+
+/*
+ * A video LINE would not play, or one without a poster, goes as a file
+ * under its own name instead of a broken video message.
+ */
+static void video_fallback(void)
+{
+	static const struct {
+		const char *video, *sound;
+		gboolean poster;
+	} clips[] = {
+		{ "avc1", "mp4a", FALSE }, { "hvc1", "mp4a", TRUE },
+		{ "av01", NULL, TRUE },	   { "avc1", "Opus", TRUE },
+		{ NULL, "mp4a", TRUE },
+	};
+	g_autoptr(GBytes) poster = unhex("ffd8ffe000104a46494600ffd9");
+
+	for (gsize i = 0; i < G_N_ELEMENTS(clips); i++) {
+		g_autoptr(GError) err = NULL;
+		g_autoptr(GBytes) mp4 =
+			mp4_fixture(clips[i].video, clips[i].sound);
+		g_autofree char *dir =
+			g_dir_make_tmp("line-media-XXXXXX", &err);
+		g_autofree char *path = g_build_filename(dir, "clip.mp4", NULL);
+		Line s = session();
+		gsize n;
+		const char *bytes = g_bytes_get_data(mp4, &n);
+
+		sent_count = upload_count = 0;
+		g_assert_true(g_file_set_contents(path, bytes, n, &err));
+		g_autoptr(J) ack = line_send_attachment(
+			&s, GROUP, path, LINE_MEDIA_VIDEO,
+			clips[i].poster ? poster : NULL, &err);
+
+		g_assert_no_error(err);
+		g_assert_nonnull(ack);
+		g_assert_cmpint(json_object_get_int(field(sent, "15")), ==,
+				LINE_MEDIA_FILE);
+		g_assert_cmpstr(strfield(field(sent, "18"), "SID"), ==, "emf");
+		g_assert_cmpint(upload_count, ==, 1);
+		g_autofree char *name =
+			line_attachment_filename(&s, sent, &err);
+
+		g_assert_no_error(err);
+		g_assert_cmpstr(name, ==, "clip.mp4");
+		g_assert_cmpint(g_unlink(path), ==, 0);
+		g_assert_cmpint(g_rmdir(dir), ==, 0);
+		g_clear_pointer(&s.history_secrets, g_array_unref);
+		json_object_put(s.keys);
+	}
+}
+
 static void attachment_case(gconstpointer value)
 {
 	int type = GPOINTER_TO_INT(value);
@@ -466,13 +600,7 @@ static void attachment_case(gconstpointer value)
 		for (gsize i = 0; i < n; i++)
 			data[i] = (guint8)i;
 		if (type == LINE_MEDIA_VIDEO) {
-			/* Extended moov, v1 mvhd, 3000 ticks and 2000 ticks/second. */
-			g_autoptr(GBytes) mp4 =
-				unhex("0000000866747970"
-				      "000000016d6f6f760000000000000038"
-				      "000000286d76686401000000"
-				      "00000000000000000000000000000000"
-				      "000007d00000000000000bb8");
+			g_autoptr(GBytes) mp4 = mp4_fixture("avc1", "mp4a");
 			gsize head;
 			const guint8 *prefix = g_bytes_get_data(mp4, &head);
 
@@ -483,14 +611,19 @@ static void attachment_case(gconstpointer value)
 	const char *to = type == LINE_MEDIA_IMAGE || type == LINE_MEDIA_VIDEO ?
 				 GROUP :
 				 OTHER;
-	g_autoptr(J) ack = line_send_attachment(&s, to, path, type, &err);
+	g_autoptr(GBytes) poster = unhex("ffd8ffe000104a46494600ffd9");
+	g_autoptr(J) ack = line_send_attachment(
+		&s, to, path, type, type == LINE_MEDIA_VIDEO ? poster : NULL,
+		&err);
 	g_assert_no_error(err);
 	g_assert_cmpstr(strfield(ack, "id"), ==, "900");
 	g_assert_cmpint(s.seq, ==, 41);
 	g_assert_cmpint(sent_count, ==, 1);
-	g_assert_cmpint(
-		upload_count, ==,
-		type == LINE_MEDIA_IMAGE || type == LINE_MEDIA_VIDEO ? 2 : 1);
+	g_assert_cmpint(json_object_get_int(field(sent, "15")), ==, type);
+	g_assert_cmpint(upload_count, ==,
+			type == LINE_MEDIA_VIDEO ? 3 :
+			type == LINE_MEDIA_IMAGE ? 2 :
+						   1);
 	g_assert_cmpuint(g_bytes_get_size(object), ==, n + 32);
 	g_assert_cmpint(memcmp(g_bytes_get_data(object, NULL), data, n), !=, 0);
 	if (type == LINE_MEDIA_IMAGE)
@@ -499,6 +632,28 @@ static void attachment_case(gconstpointer value)
 		g_assert_cmpuint(g_bytes_get_size(sidecar), ==, 64);
 		g_assert_cmpstr(strfield(field(sent, "18"), "DURATION"), ==,
 				"1500");
+		const char *info =
+			strfield(field(sent, "18"), "MEDIA_CONTENT_INFO");
+
+		g_assert_nonnull(info);
+		g_assert_nonnull(strstr(info, "\"extension\":\"mp4\""));
+		g_assert_nonnull(strstr(info, "\"width\":1280"));
+		g_assert_nonnull(strstr(info, "\"height\":720"));
+		/* The poster opens with the message key, like LINE's own. */
+		g_autoptr(GBytes) opened_poster = NULL;
+		g_autoptr(J) sealed =
+			line_open_payload(&s, sent, LINE_MEDIA_VIDEO, &err);
+
+		g_assert_no_error(err);
+		gsize key_size;
+		g_autofree guint8 *key = g_base64_decode(
+			strfield(sealed, "keyMaterial"), &key_size);
+
+		opened_poster = line_media_decrypt(g_bytes_ref(poster_upload),
+						   key, LINE_MEDIA_VIDEO_POSTER,
+						   0, &err);
+		g_assert_no_error(err);
+		g_assert_true(g_bytes_equal(opened_poster, poster));
 	} else {
 		g_assert_null(field(field(sent, "18"), "DURATION"));
 	}
@@ -578,11 +733,13 @@ static void attachment_case(gconstpointer value)
 		int tokens = token_count;
 
 		json_object_object_del(field(s.keys, "own"), "20");
-		g_assert_null(line_send_attachment(&s, to, path, type, &err));
+		g_assert_null(
+			line_send_attachment(&s, to, path, type, NULL, &err));
 		g_assert_error(err, LINE_ERROR, LINE_LETTER_SEALING_RELINK);
 		g_clear_error(&err);
 		json_object_object_del(s.keys, "active");
-		g_assert_null(line_send_attachment(&s, to, path, type, &err));
+		g_assert_null(
+			line_send_attachment(&s, to, path, type, NULL, &err));
 		g_assert_error(err, LINE_ERROR, LINE_LETTER_SEALING_RELINK);
 		g_assert_cmpint(sent_count, ==, 1);
 		g_assert_cmpint(upload_count, ==, 1);
@@ -911,6 +1068,7 @@ int main(int argc, char **argv)
 			     square_attachment_upload);
 	g_test_add_data_func("/media/square-file-v1-upload", GINT_TO_POINTER(1),
 			     square_attachment_upload);
+	g_test_add_func("/media/video-falls-back-to-file", video_fallback);
 	g_test_add_func("/media/independent-crypto-vector", crypto_vector);
 	g_test_add_func("/media/independent-video-chunks", chunk_vector);
 	g_test_add_data_func("/media/group-image",

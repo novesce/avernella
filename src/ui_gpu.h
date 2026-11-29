@@ -13,6 +13,10 @@ uint32_t ui_gpu_device_vendor(void);
 int ui_gpu_render_minor(void);
 void ui_gpu_close(void);
 void ui_gpu_size(int *w, int *h);
+void ui_gpu_trim(void);
+bool ui_gpu_suspend(SDL_Window *window);
+bool ui_gpu_suspended(void);
+bool ui_gpu_resume(void);
 int ui_gpu_draw(const struct gpu_scene *scene);
 bool ui_gpu_dmabuf_supported(void);
 int ui_gpu_draw_dmabuf(const struct gpu_scene *scene,

@@ -3,6 +3,9 @@
 #include "ui_lang_table.h"
 
 static const char *const strings[][2] = {
+	{ "Unread messages below (%d)", "Непрочитанные сообщения ниже (%d)" },
+	{ "Unread messages (%d)", "Непрочитанные сообщения (%d)" },
+	{ "Preparing the video…", "Подготовка видео…" },
 	{ "Call", "Позвонить" },
 	{ "Refresh QR", "Обновить QR" },
 	{ "Refreshing…", "Обновление…" },

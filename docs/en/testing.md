@@ -74,6 +74,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-media-io` | `media_io.c` | Leases, sealing, frame passing, lease descriptors passed with their JSON line (also split into 1-byte reads), a non-dumpable worker |
 | `test-gpu-health` | `gpu_health.c` | NVIDIA GPU health on synthetic sysfs trees (healthy, no driver, no display device, passthrough, GPU gone, no NVIDIA driver); the start-up switch and the user's own Vulkan driver settings |
 | `test-udp-batch` | `udp_batch.c` | `sendto`, `sendmmsg`, `UDP_SEGMENT`, `recvfrom` and `recvmmsg` over loopback deliver the same datagrams in order; fallback when the kernel refuses `UDP_SEGMENT` and inside a seccomp filter that refuses `sendmmsg` and `recvmmsg`; DSCP marks read back with `IP_RECVTOS`; `-m perf` CPU time per datagram |
+| `test-event-ring` | `event_ring.c` | The worker's io_uring loop behaves like `poll()` (level-triggered, timeouts, a descriptor swapped while armed), reads a signalfd record into its registered buffer, and refuses `NOP`, `OPENAT`, `CONNECT`, unregistered descriptors and other register calls; skipped where io_uring is unavailable |
 | `test-sandbox` | `sandbox.c` | In a child process: what the worker sandbox refuses (exec, namespaces, ptrace, io_uring, clone3, BPF, terminal-typing ioctls including with high bits set, TCP listening, outside signals), that threads started earlier are covered, that threads, fork, memfds, batched UDP and outgoing TCP keep working, `LINE_DISABLE_SANDBOX=1`, applying it twice |
 | `test-friends` | `friends.c` | Lookup, add, rosters and paging, favorites, names, hide and block, requests, cards |
 | `test-groups` | `groups.c` | Create, invite preflight, members, invitations, rename, links, leave |
@@ -89,6 +90,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-live-sync` | `live_sync.c` | The long-poll thread, batching, token rotation, and recovery with an unchanged revision |
 | `test-ui-chat-refresh` | `ui_chat_refresh.c` | A headless chat window and a synthetic worker exercise automatic and manual refresh, draft retention, and reading an earlier page during reconnect |
 | `test-ui-refresh` | `ui_refresh.c` | Retries a failed Flex image, checks the decoded pixel, and exercises late failures and corrupt files |
+| `test-ui-history-text` | `ui.c`, `ui_draw.c` | Backspace through Thai clusters, emoji sequences and flags; the unread divider and its jump pill; word and line selection inside a bubble and what Copy takes |
 | `test-call` | `call.c` | Whole calls against a local relay fixture (wrapped SDL audio) |
 | `test-call-video` | `call_video.c` | VP8 through EVS3 and SRTP, loss, reordering, replay, keyframes, descriptors |
 | `test-screencast-portal` | `screencast.c` | Portal selection, permission denial, cancellation and Cinnamon fallback policy on a private D-Bus |
@@ -100,6 +102,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-denoise` | `call_denoise.c` | RNNoise on synthetic audio |
 | `test-video-record` | `video_record.c` | Recording a generated picture and tone, checked with ffprobe, cancellation, cleanup |
 | `test-video-play` | `video_play.c` | Playback process handling |
+| `test-video-poster` | `video_poster.c` | FFmpeg makes a JPEG poster from a generated clip (libx264, or MPEG-4 where FFmpeg lacks it), rejects a file that is not a video, and reports a missing FFmpeg |
 | `test-media-player` | `media_player.c` | Without `libmpv.so.2`, only that opening fails with `G_IO_ERROR_NOT_SUPPORTED`. With it, libmpv with software decoding and its null sound output (`LINE_VIDEO_AO=null`): pictures in I420, sound, pause, seeking, the end of a clip and playing again, scaling to 1920 × 1080, a phone clip that keeps its rotation for the presenters, a paused position that stays put, solid colors that match BT.601 limited range within 3 levels, damaged files, bad descriptors, and a clip whose sound starts a second after its picture still plays to the end |
 | `test-profile-image` | `profile_image.c` | Crop, scale, transparency, JPEG output |
 | `test-clipboard-paste` | `clipboard_paste.c` | Picture paste staging |

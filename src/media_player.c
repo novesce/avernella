@@ -418,7 +418,7 @@ static gpointer event_thread(gpointer data)
  * (whose JIT the memory hardening refuses), OSD, key bindings, external
  * files or references to other files and URLs.
  */
-static void set_options(mpv_handle *mpv)
+static void set_options(mpv_handle *mpv, guint gpu_vendor)
 {
 	static const char *const options[][2] = {
 		{ "config", "no" },
@@ -455,16 +455,26 @@ static void set_options(mpv_handle *mpv)
 	for (gsize i = 0; i < G_N_ELEMENTS(options); i++)
 		api.set_option_string(mpv, options[i][0], options[i][1]);
 	/*
-	 * Copy-back decoding: the frames come to memory for the renderer.
-	 * LINE_VIDEO_HWDEC=0 decodes in software; another value names mpv's
-	 * decoder, such as nvdec-copy or vaapi-copy.
+	 * Copy-back decoding: frames come to memory for the renderer. mpv's
+	 * auto modes also try FFmpeg's Vulkan decoder, which creates a second
+	 * VkDevice inside this process; implicit Vulkan layers (MangoHud) have
+	 * crashed in it. Only VA-API and NVDEC are tried, the GPU's own first,
+	 * then software. LINE_VIDEO_HWDEC=0 decodes in software; another value
+	 * names mpv's decoder list, such as nvdec-copy or vaapi-copy.
 	 */
 	const char *hwdec = g_getenv("LINE_VIDEO_HWDEC");
 
-	api.set_option_string(mpv, "hwdec",
-			      !hwdec || !*hwdec	  ? "auto-copy" :
-			      !strcmp(hwdec, "0") ? "no" :
-						    hwdec);
+	if (!hwdec || !*hwdec)
+		hwdec = gpu_vendor == 0x10de ? "nvdec-copy,vaapi-copy" :
+					       "vaapi-copy,nvdec-copy";
+	else if (!strcmp(hwdec, "0"))
+		hwdec = "no";
+	/* mpv before 0.36 takes one decoder, not a list. */
+	if (api.set_option_string(mpv, "hwdec", hwdec) < 0 &&
+	    api.set_option_string(mpv, "hwdec",
+				  strchr(hwdec, ',') ? "vaapi-copy" : "no") < 0)
+		api.set_option_string(mpv, "hwdec", "no");
+	api.set_option_string(mpv, "hwdec-software-fallback", "yes");
 	/* Tests play without a sound card. */
 	if (g_getenv("LINE_VIDEO_AO"))
 		api.set_option_string(mpv, "ao", g_getenv("LINE_VIDEO_AO"));
@@ -493,7 +503,6 @@ LinePlayer *line_player_open(int fd, guint gpu_vendor,
 {
 	LinePlayer *p;
 
-	(void)gpu_vendor; /* mpv picks the decoder for the GPU itself */
 	if (!line_player_available()) {
 		if (fd >= 0)
 			close(fd);
@@ -519,7 +528,7 @@ LinePlayer *line_player_open(int fd, guint gpu_vendor,
 	p->mpv = api.create();
 	if (!p->mpv)
 		goto failed;
-	set_options(p->mpv);
+	set_options(p->mpv, gpu_vendor);
 	if (debug_media())
 		api.request_log_messages(p->mpv, "warn");
 	if (api.initialize(p->mpv) < 0)
@@ -533,9 +542,11 @@ LinePlayer *line_player_open(int fd, guint gpu_vendor,
 		goto failed;
 	api.set_update(p->render, on_update, p);
 	watch(p->mpv);
-	p->events = g_thread_try_new("line-player", event_thread, p, NULL);
-	p->renderer = p->events ? g_thread_try_new("line-player-render",
-						   render_thread, p, NULL) :
+	p->events = line_thread_new("line-player", event_thread, p,
+				    LINE_STACK_SMALL, NULL);
+	p->renderer = p->events ? line_thread_new("line-player-render",
+						  render_thread, p,
+						  LINE_STACK_MEDIA, NULL) :
 				  NULL;
 	if (!p->renderer)
 		goto failed;

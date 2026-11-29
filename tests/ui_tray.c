@@ -15,7 +15,7 @@
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
 static GDBusConnection *bus;
 static char *item;
-static gboolean panel_host;
+static gboolean panel_host, path_only;
 static SDL_Window *window;
 static gboolean quit;
 static unsigned int quit_dialogs;
@@ -41,13 +41,21 @@ static void registered(GDBusConnection *c, const char *sender, const char *path,
 		       GDBusMethodInvocation *call, gpointer data)
 {
 	(void)c;
-	(void)sender;
 	(void)path;
 	(void)iface;
 	(void)data;
 	g_assert_cmpstr(method, ==, "RegisterStatusNotifierItem");
+	const char *arg;
+
+	g_variant_get(params, "(&s)", &arg);
+	if (path_only && strcmp(arg, IPATH)) {
+		g_dbus_method_invocation_return_dbus_error(
+			call, "org.freedesktop.DBus.Error.InvalidArgs",
+			"Register the item by object path.");
+		return;
+	}
 	g_free(item);
-	g_variant_get(params, "(s)", &item);
+	item = g_strdup(path_only ? sender : arg);
 	g_dbus_method_invocation_return_value(call, NULL);
 }
 
@@ -229,7 +237,8 @@ static void check_icon(GVariant *properties, const char *expected_name)
 
 static void tray(gconstpointer fixture)
 {
-	gboolean sandboxed = fixture != NULL;
+	path_only = GPOINTER_TO_INT(fixture) == 4;
+	gboolean sandboxed = fixture && !path_only;
 	/* 1 allowed, 2 denied, 3 a portal without the Background interface. */
 	gboolean portal = GPOINTER_TO_INT(fixture) != 3;
 	gboolean permitted = GPOINTER_TO_INT(fixture) != 2;
@@ -438,13 +447,38 @@ static void fixture(gconstpointer data)
 	}
 }
 
+/*
+ * The item names its icon only where the icon theme has it; this one
+ * offers both names, so the expectations do not depend on what this
+ * machine has installed.
+ */
+static void install_icons(void)
+{
+	g_autofree char *base = g_dir_make_tmp("line-tray-icons-XXXXXX", NULL);
+	g_autofree char *apps = g_build_filename(base, "icons", "hicolor",
+						 "64x64", "apps", NULL);
+	const char *const names[] = { "avernella.png", APP ".png" };
+
+	g_assert_cmpint(g_mkdir_with_parents(apps, 0700), ==, 0);
+	for (gsize i = 0; i < G_N_ELEMENTS(names); i++) {
+		g_autofree char *path = g_build_filename(apps, names[i], NULL);
+
+		g_assert_true(g_file_set_contents(path, "", 0, NULL));
+	}
+	g_setenv("XDG_DATA_DIRS", base, TRUE);
+	g_setenv("XDG_DATA_HOME", base, TRUE);
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
+	install_icons();
 	if (!g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS))
 		g_test_add_data_func(
 			"/tray/private-bus-menu-host-loss-and-fallback", NULL,
 			fixture);
+	g_test_add_data_func("/tray/register-by-object-path",
+			     GINT_TO_POINTER(4), fixture);
 	g_test_add_data_func("/tray/flatpak-background-allowed",
 			     GINT_TO_POINTER(1), fixture);
 	g_test_add_data_func("/tray/flatpak-background-denied",

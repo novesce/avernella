@@ -40,6 +40,7 @@
 | เข้ารหัสและถอดรหัส VP8 สำหรับวิดีโอคอลด้วยฮาร์ดแวร์ | header ของ FFmpeg สำหรับ `libavcodec` และ `libavutil` (บน Ubuntu คือ `libavcodec-dev libavutil-dev` และบน Arch คือ `ffmpeg`) | แอปใช้ libvpx บน CPU ตั้ง `CALL_HWCODECS=0` เพื่อปิดการใช้ FFmpeg สำหรับวิดีโอคอล ตัวเลือกเดิม `CALL_HWDECODE=0` ยังใช้ได้ |
 | ตัวเข้ารหัส VP8 บน Jetson | บน AArch64 ระบบบิลด์จะตรวจหา `gstreamer-app-1.0` และ `gstreamer-video-1.0` ส่วน Jetson Nano และ TX2 ต้องมีปลั๊กอิน `nvvidconv` และ `nvv4l2vp8enc` ของ JetPack | ตั้ง `CALL_VP8_JETSON=0` เพื่อบิลด์โดยปิดส่วนนี้ |
 | เครื่องเล่นวิดีโอในแอป | header ของ `mpv` สำหรับบิลด์ (Ubuntu `libmpv-dev`, Fedora `mpv-devel`, Arch `mpv`) และ `libmpv.so.2` ตอนทำงาน ซึ่งโหลดด้วย `dlopen()` | ไฟล์วิดีโอเปิดในหน้าต่าง `ffplay` แทน รวมถึงเมื่อบิลด์ที่มีเครื่องเล่นทำงานโดยไม่มี `libmpv.so.2` ตั้ง `MEDIA_PLAYER=0` เพื่อบิลด์โดยไม่มีเครื่องเล่น |
+| ลูปอีเวนต์ของ worker บน io_uring (ไม่บังคับ) | `liburing` (Ubuntu `liburing-dev`, Fedora `liburing-devel`, Arch `liburing`) ถ้าไม่มี worker จะใช้ `poll()` |
 | FFmpeg | โปรแกรม `ffmpeg`, `ffplay`, `ffprobe` | อัดคลิปจากกล้องไม่ได้ และเทสต์การอัดและเครื่องเล่นจะข้ามหรือล้มเหลว ถ้าไม่มีไลบรารีด้านบนก็เล่นวิดีโอไม่ได้ |
 | XDG desktop portal | `xdg-desktop-portal` พร้อมแบ็กเอนด์ของเดสก์ท็อป | ตัวเลือกไฟล์แนบ การจับภาพหน้าจอ และการแชร์หน้าจอจะใช้ไม่ได้ |
 
@@ -176,6 +177,16 @@ make install PREFIX=$HOME/.local     # ติดตั้งเฉพาะผ�
 
 ผู้ใช้ Arch Linux และ CachyOS ติดตั้งแพ็กเกจสำเร็จรูป [avernella-bin](https://aur.archlinux.org/packages/avernella-bin) จาก AUR ได้
 
+บน Fedora ไฟล์ [`packaging/fedora/avernella.spec`](../../packaging/fedora/avernella.spec) บิลด์ RPM ด้วยไลบรารีของ Fedora เอง DNF จึงจัดการ dependency ได้ถูกต้อง เวิร์กโฟลว์ **Build Fedora RPM** ใน `.github/workflows/fedora-rpm.yml` บิลด์ในคอนเทนเนอร์ `fedora:44` และ `fedora:45` ทุกครั้งที่ push และเปิด pull request รันเทสต์ออฟไลน์ที่ระบุใน `%check` ของ spec ติดตั้งแพ็กเกจ ตรวจว่า `ldd /usr/bin/avernella` หาไลบรารีเจอครบ แล้วอัปโหลดไฟล์ `.rpm` เป็น artifact ของเวิร์กโฟลว์ หากต้องการบิลด์เองบน Fedora:
+
+```sh
+sudo dnf install rpm-build dnf5-plugins
+sudo dnf builddep packaging/fedora/avernella.spec
+mkdir -p ~/rpmbuild/SOURCES
+git archive --prefix=avernella-0.1/ -o ~/rpmbuild/SOURCES/avernella-0.1.tar.gz HEAD
+rpmbuild -bb packaging/fedora/avernella.spec
+```
+
 ## ตัวแปรสภาพแวดล้อม
 
 การใช้งานปกติไม่ต้องตั้งอะไรเลย ตัวแปรเหล่านี้มีไว้สำหรับดีบัก ปรับแต่ง และทดสอบ
@@ -193,6 +204,7 @@ make install PREFIX=$HOME/.local     # ติดตั้งเฉพาะผ�
 | `LINE_CALL_PDTP_DUMP=<dir>` | เมื่อเปิด `LINE_CALL_DEBUG=1` จะเก็บข้อมูลดิบของสตรีม LINE และ PLANET ในไดเรกทอรีที่สร้างไว้และให้สิทธิ์เฉพาะเจ้าของ (0700) | `call.c` |
 | `LINE_RENDER_LOG=1` | บอกว่าเลือกตัววาดตัวไหนและทำไมต้องถอยไปตัวสำรอง | `ui_gpu.c`, `ui_draw.c` |
 | `LINE_DEBUG_SANDBOX=1` | พิมพ์ว่าชั้นแซนด์บ็อกซ์และการป้องกันหน่วยความจำชั้นใดทำงานอยู่ ครั้งหนึ่งสำหรับ UI และอีกครั้งสำหรับ worker: `line-sandbox worker no-dump=1 no-new-privs=1 seccomp=1 landlock-net=1 landlock-signal=1 mdwe=1 seal=1(513) shadow-stack=1 memory-tagging=0 heap-wipe=1 guard-pages=1` | `sandbox.c` |
+| `LINE_DEBUG_MEMORY=1` | พิมพ์ `line-memory <โปรเซส> <เหตุ> rss=… pss=… pss_anon=… pss_file=… swap=…` จาก `/proc/self/smaps_rollup` ของแต่ละโปรเซสเอง ตอนเริ่ม หลังลดหน่วยความจำ และเมื่อได้รับ `SIGUSR2` (`kill -USR2 <pid>` ซึ่ง worker อ่านผ่าน signalfd เพราะโปรเซสอื่นอ่านหน่วยความจำของมันไม่ได้) ค่า `2` แสดง mapping ใหญ่สุด 30 รายการด้วย | `memory.c` |
 
 ### พฤติกรรม
 
@@ -201,6 +213,10 @@ make install PREFIX=$HOME/.local     # ติดตั้งเฉพาะผ�
 | `LINE_EXPERIMENTAL_VIDEO=0` | ปิดวิดีโอคอล (โทรเสียงยังใช้ได้) |
 | `LINE_DISABLE_SANDBOX=1` | เริ่ม worker โดยไม่มีแซนด์บ็อกซ์และการป้องกันหน่วยความจำ และ UI ก็ไม่ใช้การป้องกันของตัวเอง เช่นเพื่อต่อ `gdb` หรือ `strace` เข้ากับ worker ถ้าใส่รายชื่อคั่นด้วยจุลภาคจะเว้นเฉพาะชั้นที่ระบุ: `seccomp`, `landlock`, `mdwe`, `seal`, `shstk`, `mte`, `wipe`, `guard` |
 | `LINE_DISABLE_UDP_BATCH=1` | ส่งและรับมีเดียของการโทรครั้งละหนึ่งดาตาแกรมต่อ system call แทนการใช้ `sendmmsg`, `recvmmsg` และ `UDP_SEGMENT` |
+| `LINE_DISABLE_IO_URING=1` | ให้ลูปหลักของ worker ใช้ `poll()` แทนริง io_uring ที่จำกัดสิทธิ์ |
+| `LINE_DISABLE_MEMORY_PRESSURE=1` | ไม่สนใจแรงกดดันหน่วยความจำ (`/proc/pressure/memory`) แคชจะถูกปล่อยเฉพาะเมื่อซ่อนหน้าต่าง |
+| `LINE_MALLOC=default` | คงค่าตั้งของ malloc ใน glibc แทน arena เดียวและเกณฑ์ mmap 16 KiB ใช้เปรียบเทียบการใช้หน่วยความจำ |
+| `DISABLE_MANGOHUD` | Avernella ตั้งเป็น `1` ตอนเริ่ม layer ของ Vulkan ที่ MangoHud โหลดเองจึงไม่เข้ามาเกี่ยวกับอุปกรณ์ของแอป |
 | `LINE_NOISE_SUPPRESSION=0` | ส่งเสียงไมค์ดิบ ไม่ผ่าน RNNoise |
 | `LINE_CALL_FEEDBACK=0` | หยุดส่งคำขอส่งวิดีโอซ้ำ receiver report และ REMB ในการโทรแบบตัวต่อตัว เพื่อใช้แก้ปัญหา ([เครือข่ายที่ไม่ดี](calls.md#8-เครือข่ายที่ไม่ดี)) |
 | `LINE_CALL_DSCP=0` | ส่งแพ็กเก็ตการโทรโดยไม่ทำเครื่องหมาย DSCP (EF สำหรับเสียง AF41 สำหรับวิดีโอ) |
@@ -212,7 +228,7 @@ make install PREFIX=$HOME/.local     # ติดตั้งเฉพาะผ�
 | `LINE_SHARE_WIDTH`, `LINE_SHARE_HEIGHT`, `LINE_SHARE_FPS`, `LINE_SHARE_KBPS` | เพดานของการจับและเข้ารหัสภาพตอนแชร์หน้าจอ |
 | `LINE_SHARE_TRANSPORT=presentation` | ส่งการแชร์หน้าจอเป็น presentation ผ่าน PDTP แบบเนทีฟแทนการส่งในสตรีมวิดีโอ (ทดลอง) |
 | `LINE_DISABLE_TRAY=1` | ปิดหน้าต่างแล้วออกจากโปรแกรมทันที แทนการซ่อนไว้ใน tray |
-| `LINE_VIDEO_HWDEC=0` | เครื่องเล่นวิดีโอถอดรหัสด้วยซอฟต์แวร์แทน VA-API หรือ NVDEC ค่าอื่นคือชื่อตัวถอดรหัสของ mpv เช่น `vaapi-copy` หรือ `nvdec-copy` |
+| `LINE_VIDEO_HWDEC=0` | เครื่องเล่นวิดีโอถอดรหัสด้วยซอฟต์แวร์แทน NVDEC หรือ VA-API ค่าอื่นคือรายการตัวถอดรหัสของ mpv เช่น `vaapi-copy` หรือ `nvdec-copy` |
 | `LINE_VIDEO_AO=null` | เครื่องเล่นวิดีโอส่งเสียงไปยังเอาต์พุตว่างของ mpv (ใช้ในเทสต์) |
 | `LINE_SAVE_DIALOG=builtin` | บันทึกไฟล์ผ่านหน้าต่างเลือกโฟลเดอร์ของ Avernella แทนของเดสก์ท็อป |
 | `LINE_REDUCE_MOTION=1` | ปิดแอนิเมชัน (มีผลเหนือการตั้งค่าของเดสก์ท็อป) |

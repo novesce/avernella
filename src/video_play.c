@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "video_play.h"
+#include "line.h"
 #include "media.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -327,8 +328,8 @@ LineVideoPlayback *line_video_play(int fd, const struct line_video_gpu *gpu,
 		line_video_play_free(play);
 		return NULL;
 	}
-	play->monitor =
-		g_thread_try_new("line-player", monitor_playback, play, error);
+	play->monitor = line_thread_new("line-player", monitor_playback, play,
+					LINE_STACK_SMALL, error);
 	if (!play->monitor) {
 		line_video_play_free(play);
 		return NULL;

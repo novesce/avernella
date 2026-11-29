@@ -89,6 +89,12 @@ typedef struct {
 	int list_offset, list_cursor, history_offset, max_history_offset,
 		hover_x, hover_y;
 	gboolean stick_bottom;
+	char *history_selection;
+	int history_anchor, history_cursor;
+	gint64 unread_count, unread_skipped, unread_on_page;
+	guint64 unread_after, unread_last, unread_first;
+	int unread_offset, unread_jump;
+	Rect unread_pill;
 	gboolean older_page, older_pending, has_older;
 	Rect older_button, latest_button, folders_button, sidebar_split;
 	Rect stop_tracking;
@@ -308,8 +314,15 @@ void ui_draw_reset_renderer(void);
 void ui_forget_history(void);
 void ui_draw_shutdown(void);
 void ui_forget_labels(void);
+/* Frees the backing image and GPU upload buffers until the next frame. */
+void ui_draw_release_memory(void);
 void ui_layout(void);
 int ui_message_index(int x, int y);
+const char *ui_history_text_at(int x, int y);
+gboolean ui_history_text_range(const char *id, int x, int y, int clicks,
+			       int *start, int *end);
+char *ui_history_selection_text(Json *row);
+void ui_unread_clear(void);
 
 void ui_rpc(const char *method, Json *params, guint tag); /* consumes params */
 void ui_sign_out(void);
@@ -362,6 +375,7 @@ int ui_media_draw_scene(const struct gpu_scene *scene);
 void ui_media_preview_frame(const struct line_preview_frame *frame, int fd);
 void ui_media_overlay(void);
 gboolean ui_media_image_viewer(void);
+gboolean ui_media_holds_gpu(void);
 gint64 ui_media_image_deadline(void);
 void ui_media_draw_image_viewer(gint64 now_us);
 void ui_media_present_video(double y_offset);

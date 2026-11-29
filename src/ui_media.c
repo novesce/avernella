@@ -30,6 +30,7 @@
 #include "media.h"
 #include "media_io.h"
 #include "video_play.h"
+#include "video_poster.h"
 #include "media_player_config.h"
 #if LINE_MEDIA_PLAYER
 #include "media_player.h"
@@ -187,8 +188,9 @@ enum image_control {
 static struct {
 	enum media_mode mode;
 	guint epoch, serial, call_serial, decode_event, record_event;
-	guint screenshot_event;
-	GThread *screenshot_thread;
+	guint screenshot_event, poster_event;
+	GThread *screenshot_thread, *poster_thread;
+	GCancellable *poster_cancel;
 	GCancellable *screenshot_cancel;
 	char *screenshot_chat;
 	gint64 screenshot_after;
@@ -585,6 +587,8 @@ static void clear_overlay(enum media_mode next)
 	if (m.recorded)
 		line_record_discard(g_steal_pointer(&m.recorded));
 	m.serial++;
+	if (m.poster_cancel)
+		g_cancellable_cancel(m.poster_cancel);
 	m.mode = next;
 	sync_call_preview();
 	if (m.desktop_save)
@@ -753,10 +757,54 @@ static void media_debug(const char *stage)
 		g_printerr("line-media image %s\n", stage);
 }
 
+struct picture_pixels {
+	void *data;
+	size_t size;
+};
+
+static const cairo_user_data_key_t picture_pixels_key;
+
+static void free_picture_pixels(void *p)
+{
+	struct picture_pixels *pixels = p;
+
+	line_vm_free(pixels->data, pixels->size);
+	g_free(pixels);
+}
+
+/*
+ * Large pictures get pages of their own: freeing one unmaps it at once,
+ * and where the system runs Kernel Samepage Merging, identical pictures
+ * (the same sticker or avatar decoded twice) can share their pages.
+ */
 static cairo_surface_t *new_image(int w, int h)
 {
-	cairo_surface_t *s =
-		cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w);
+	struct picture_pixels *pixels;
+	cairo_surface_t *s;
+
+	if (stride > 0 && h > 0 && (size_t)stride * h >= 64 * 1024 &&
+	    (size_t)stride * h / h == (size_t)stride) {
+		pixels = g_new(struct picture_pixels, 1);
+		pixels->size = (size_t)stride * h;
+		pixels->data = line_vm_alloc(pixels->size);
+		if (!pixels->data) {
+			g_free(pixels);
+			return NULL;
+		}
+		line_vm_mergeable(pixels->data, pixels->size);
+		s = cairo_image_surface_create_for_data(
+			pixels->data, CAIRO_FORMAT_ARGB32, w, h, stride);
+		if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS ||
+		    cairo_surface_set_user_data(s, &picture_pixels_key, pixels,
+						free_picture_pixels)) {
+			cairo_surface_destroy(s);
+			free_picture_pixels(pixels);
+			return NULL;
+		}
+		return s;
+	}
+	s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
 	if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
 		cairo_surface_destroy(s);
 		return NULL;
@@ -1593,8 +1641,8 @@ static void start_screenshot(void)
 	out->cancel = g_object_ref(m.screenshot_cancel);
 	out->type = m.screenshot_event;
 	out->epoch = m.epoch;
-	m.screenshot_thread =
-		g_thread_try_new("line-screenshot", take_screenshot, out, NULL);
+	m.screenshot_thread = line_thread_new(
+		"line-screenshot", take_screenshot, out, LINE_STACK_DBUS, NULL);
 	if (!m.screenshot_thread) {
 		free_screenshot_event(out);
 		g_clear_object(&m.screenshot_cancel);
@@ -1669,6 +1717,9 @@ static void record_finished(char *path, char *error, gpointer state)
 		free_record_event(out);
 }
 
+struct poster_event;
+static void free_poster_event(struct poster_event *event);
+
 void ui_media_shutdown(void)
 {
 	ui_media_reset();
@@ -1680,6 +1731,17 @@ void ui_media_shutdown(void)
 				      m.play_event) == 1)
 			free_clip_event(event.user.data1);
 	}
+	if (m.poster_thread) {
+		SDL_Event event;
+
+		g_cancellable_cancel(m.poster_cancel);
+		g_thread_join(m.poster_thread);
+		m.poster_thread = NULL;
+		while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, m.poster_event,
+				      m.poster_event) == 1)
+			free_poster_event(event.user.data1);
+	}
+	g_clear_object(&m.poster_cancel);
 	if (m.screenshot_thread) {
 		struct screenshot_event *out =
 			g_thread_join(m.screenshot_thread);
@@ -2191,8 +2253,8 @@ static gboolean start_chooser(const char *save_name)
 		choice->images = g_strdup(_("Photo"));
 	chooser.parent = ui_window_export(ui.window, &choice->parent);
 	chooser.cancel = g_object_ref(choice->cancel);
-	chooser.thread = g_thread_try_new("line-file-chooser",
-					  choose_attachment, choice, NULL);
+	chooser.thread = line_thread_new("line-file-chooser", choose_attachment,
+					 choice, LINE_STACK_DBUS, NULL);
 	if (!chooser.thread) {
 		g_clear_pointer(&chooser.parent, ui_window_unexport);
 		g_clear_object(&chooser.cancel);
@@ -2664,8 +2726,11 @@ static void menu_action(enum message_action a)
 		close_overlay();
 		break;
 	case A_COPY: {
+		g_autofree char *selected = ui_history_selection_text(m.row);
 		gboolean ok =
-			SDL_SetClipboardText(ui_string(m.row, "text", "")) == 0;
+			SDL_SetClipboardText(
+				selected ? selected :
+					   ui_string(m.row, "text", "")) == 0;
 		close_overlay();
 		ui_status(ok ? _("Text copied.") :
 			       _("Could not copy this message."));
@@ -2770,6 +2835,19 @@ static gboolean call_stage_inline(void)
 {
 	return (m.mode == CALL || m.mode == DIAL) &&
 	       g_strcmp0(m.call_state, "incoming");
+}
+
+/*
+ * A call, a dial or a playing clip presents through the GPU, so the
+ * renderer must keep its device while the window is hidden.
+ */
+gboolean ui_media_holds_gpu(void)
+{
+	return m.mode == CALL || m.mode == DIAL ||
+#if LINE_MEDIA_PLAYER
+	       m.player ||
+#endif
+	       m.playback;
 }
 
 int ui_media_stage_height(void)
@@ -4707,20 +4785,39 @@ void ui_media_reply(const char *method, Json *p, guint tag, Json *result,
 	}
 }
 
-static const char *attachment_type(const char *path)
+/*
+ * The route a picked file takes unless "Send as file" is on. Only MP4 goes
+ * as a video message: the worker checks it holds H.264 and sends it as a
+ * file otherwise. QuickTime and Matroska keep their original bytes as files.
+ */
+static const char *natural_type(const char *path)
 {
 	g_autofree char *lower = g_ascii_strdown(path ? path : "", -1);
 
-	/* Keep the original bytes for containers outside the video route. */
-	if (m.as_file)
-		return "file";
-	if (g_str_has_suffix(lower, ".mp4") || g_str_has_suffix(lower, ".mov"))
+	if (g_str_has_suffix(lower, ".mp4"))
 		return "video";
 	if (g_str_has_suffix(lower, ".m4a") ||
 	    g_str_has_suffix(lower, ".mp3") ||
 	    g_str_has_suffix(lower, ".wav") || g_str_has_suffix(lower, ".ogg"))
 		return "audio";
 	return "file";
+}
+
+static const char *attachment_type(const char *path)
+{
+	return m.as_file ? "file" : natural_type(path);
+}
+
+/* Clips sent as files can still be played before sending. */
+static gboolean attachment_playable(const char *path)
+{
+	g_autofree char *lower = g_ascii_strdown(path ? path : "", -1);
+
+	if (m.photo || !path)
+		return FALSE;
+	return strcmp(natural_type(path), "file") ||
+	       g_str_has_suffix(lower, ".mov") ||
+	       g_str_has_suffix(lower, ".mkv");
 }
 
 static void play_review(void)
@@ -4752,6 +4849,109 @@ static void record_now(void)
 	set(&m.note, _("The camera and microphone are recording."));
 }
 
+/* Sends the previewed file; poster is the JPEG of a video message. */
+static void send_preview(GBytes *poster)
+{
+	Json *p = args(m.chat, NULL);
+
+	json_object_object_add(p, "path", json_object_new_string(m.path));
+	if (!m.photo)
+		json_object_object_add(
+			p, "type",
+			json_object_new_string(attachment_type(m.path)));
+	if (poster) {
+		g_autofree char *encoded =
+			g_base64_encode(g_bytes_get_data(poster, NULL),
+					g_bytes_get_size(poster));
+
+		json_object_object_add(p, "poster",
+				       json_object_new_string(encoded));
+	}
+	if (m.recorded) {
+		if (!m.uploads)
+			m.uploads = g_hash_table_new_full(
+				g_str_hash, g_str_equal,
+				(GDestroyNotify)line_record_discard, NULL);
+		g_hash_table_add(m.uploads, g_steal_pointer(&m.recorded));
+	}
+	if (m.paste && !g_strcmp0(m.paste, m.path)) {
+		/* The worker reads the staged file after this. */
+		if (!m.paste_sent)
+			m.paste_sent = g_hash_table_new_full(
+				g_str_hash, g_str_equal, unlink_path, NULL);
+		g_hash_table_add(m.paste_sent, g_steal_pointer(&m.paste));
+	}
+	m.working = TRUE;
+	set(&m.note, _("Sending…"));
+	ui_rpc(m.photo ? "sendPhoto" : "sendFile", p, m.serial);
+}
+
+struct poster_event {
+	GBytes *poster;
+	guint serial;
+};
+
+struct poster_job {
+	int fd;
+	guint serial;
+	GCancellable *cancel;
+};
+
+static void free_poster_event(struct poster_event *event)
+{
+	if (event)
+		g_clear_pointer(&event->poster, g_bytes_unref);
+	g_free(event);
+}
+
+static gpointer make_poster(gpointer data)
+{
+	struct poster_job *job = data;
+	struct poster_event *out = g_new0(struct poster_event, 1);
+	SDL_Event e = { 0 };
+
+	out->serial = job->serial;
+	out->poster = line_video_poster(job->fd, job->cancel, NULL);
+	g_object_unref(job->cancel);
+	g_free(job);
+	e.type = m.poster_event;
+	e.user.data1 = out;
+	if (SDL_PushEvent(&e) != 1)
+		free_poster_event(out);
+	return NULL;
+}
+
+/* Returns FALSE when no poster job could start; the caller sends as is. */
+static gboolean start_poster(void)
+{
+	int fd = open_regular(m.path, LINE_MEDIA_LIMIT);
+	struct poster_job *job;
+
+	if (!m.poster_event)
+		m.poster_event = SDL_RegisterEvents(1);
+	if (fd < 0 || m.poster_event == (Uint32)-1 || m.poster_thread) {
+		if (fd >= 0)
+			close(fd);
+		return FALSE;
+	}
+	g_clear_object(&m.poster_cancel);
+	m.poster_cancel = g_cancellable_new();
+	job = g_new(struct poster_job, 1);
+	*job = (struct poster_job){ fd, m.serial,
+				    g_object_ref(m.poster_cancel) };
+	m.poster_thread = line_thread_new("line-poster", make_poster, job,
+					  LINE_STACK_DBUS, NULL);
+	if (!m.poster_thread) {
+		close(fd);
+		g_object_unref(job->cancel);
+		g_free(job);
+		return FALSE;
+	}
+	m.working = TRUE;
+	set(&m.note, _("Preparing the video…"));
+	return TRUE;
+}
+
 static void primary(void)
 {
 	if (m.working && m.mode != VIEW)
@@ -4761,44 +4961,19 @@ static void primary(void)
 		if (!m.desktop_save)
 			choose_path();
 		break;
-	case PREVIEW: {
+	case PREVIEW:
 		if (m.photo && !m.image)
 			return;
-		Json *p = args(m.chat, NULL);
-
-		json_object_object_add(p, "path",
-				       json_object_new_string(m.path));
-		if (!m.photo)
-			json_object_object_add(
-				p, "type",
-				json_object_new_string(
-					attachment_type(m.path)));
-		if (m.recorded) {
-			if (!m.uploads)
-				m.uploads = g_hash_table_new_full(
-					g_str_hash, g_str_equal,
-					(GDestroyNotify)line_record_discard,
-					NULL);
-			g_hash_table_add(m.uploads,
-					 g_steal_pointer(&m.recorded));
-		}
-		if (m.paste && !g_strcmp0(m.paste, m.path)) {
-			/* The worker reads the staged file after this. */
-			if (!m.paste_sent)
-				m.paste_sent = g_hash_table_new_full(
-					g_str_hash, g_str_equal, unlink_path,
-					NULL);
-			g_hash_table_add(m.paste_sent,
-					 g_steal_pointer(&m.paste));
-		}
-		m.working = TRUE;
-		set(&m.note, _("Sending…"));
-		ui_rpc(m.photo ? "sendPhoto" : "sendFile", p, m.serial);
+		/* A video message first needs its poster frame. */
+		if (!m.photo && !strcmp(attachment_type(m.path), "video") &&
+		    start_poster())
+			return;
+		send_preview(NULL);
 		break;
-	}
 	case CAMERA:
 		record_now();
 		break;
+
 	case RECORDING:
 		line_record_stop();
 		m.working = TRUE;
@@ -6069,6 +6244,18 @@ gboolean ui_media_event(SDL_Event *e)
 		free_clip_event(clip);
 		return TRUE;
 	}
+	if (m.poster_event && e->type == m.poster_event) {
+		struct poster_event *out = e->user.data1;
+
+		if (m.poster_thread)
+			g_thread_join(m.poster_thread);
+		m.poster_thread = NULL;
+		/* Without a poster the worker sends the video as a file. */
+		if (out->serial == m.serial && m.mode == PREVIEW && m.working)
+			send_preview(out->poster);
+		free_poster_event(out);
+		return TRUE;
+	}
 	if (m.screenshot_event && e->type == m.screenshot_event) {
 		struct screenshot_event *out = e->user.data1;
 
@@ -6398,9 +6585,10 @@ static void draw_compact_dialog(void)
 {
 	int w = MIN(COMPACT_WIDTH, ui.width - 24);
 	int inner = w - 2 * COMPACT_PAD;
-	gboolean playable = m.mode == PREVIEW && !m.working && m.path &&
-			    strcmp(attachment_type(m.path), "file");
-	gboolean as_file = playable && ui.files;
+	gboolean playable = m.mode == PREVIEW && !m.working &&
+			    attachment_playable(m.path);
+	gboolean as_file = m.mode == PREVIEW && !m.working && ui.files &&
+			   strcmp(natural_type(m.path), "file");
 	const char *heading =
 		m.mode == CONFIRM_CALL ?
 			(request_video ? _("Video call") : _("Voice call")) :
@@ -6665,14 +6853,14 @@ void ui_media_overlay(void)
 					      32 },
 				      15, 500, muted, FALSE);
 		m.file_option = (Rect){ 0 };
-		gboolean playable = !m.photo &&
-				    strcmp(attachment_type(m.path), "file");
+		gboolean playable = attachment_playable(m.path);
 
 		if (playable && !m.working) {
 			m.third = (Rect){ x + 20, y + 102, 132, 36 };
 			ui_draw_button(m.third, _("Play preview"), FALSE);
 		}
-		if (!m.working && ui.files && (m.photo || playable)) {
+		if (!m.working && ui.files &&
+		    (m.photo || strcmp(natural_type(m.path), "file"))) {
 			int option_x = x + (playable ? 160 : 20);
 
 			m.file_option = (Rect){ option_x,

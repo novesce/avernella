@@ -2,6 +2,7 @@
 #include "ui_private.h"
 #include "ui_image_view.h"
 #include "ui_gpu.h"
+#include "ui_memory.h"
 #include "ui_logo.h"
 #include "line.h"
 #include "ui_chat_lists.h"
@@ -32,6 +33,7 @@ static Rect sign_card, sign_heading, sign_portrait;
 static PangoContext *context;
 static gboolean composited_text;
 static SDL_Texture *canvas_texture;
+static void free_backing(void);
 static Uint32 canvas_format;
 static gboolean log_renderer, native_repaint;
 static double video_offset;
@@ -2211,9 +2213,9 @@ static struct {
 	PangoLayout *sent, *read;
 	GHashTable *read_counts;
 	int receipt_height;
-	int width, height;
+	int width, height, unread_y;
 	double scale_x, scale_y;
-	gboolean intro, line_style;
+	gboolean intro, line_style, unread_needs_older;
 	Json *source; /* borrowed from ui.history */
 } cache;
 
@@ -2255,7 +2257,7 @@ void ui_draw_shutdown(void)
 	g_clear_object(&context);
 	ui_draw_reset_renderer();
 	g_clear_pointer(&ui.renderer, SDL_DestroyRenderer);
-	g_clear_pointer(&ui.buffer, SDL_FreeSurface);
+	free_backing();
 	g_clear_pointer(&follow.chat, g_free);
 	g_clear_pointer(&follow.last, g_free);
 	g_clear_pointer(&reveal.waiting, g_free);
@@ -2530,6 +2532,54 @@ static char *reply_preview_text(Json *target)
 	return flat;
 }
 
+static size_t first_unread(size_t count)
+{
+	size_t first = count;
+	gint64 remaining = ui.unread_count - ui.unread_skipped;
+	gboolean older_row = FALSE;
+
+	cache.unread_needs_older = FALSE;
+	ui.unread_on_page = 0;
+	if (!ui.unread_count)
+		return count;
+	for (size_t i = count; i > 0;) {
+		Json *row = json_object_array_get_idx(ui.history, --i);
+		guint64 id = ui_read_id(ui_string(row, "id", NULL));
+
+		if (!id)
+			continue;
+		if (ui.unread_first) {
+			if (id == ui.unread_first)
+				return i;
+			continue;
+		}
+		if (ui.unread_last && id > ui.unread_last)
+			continue;
+		if (ui.unread_after && id <= ui.unread_after) {
+			older_row = TRUE;
+			break;
+		}
+		if (ui_is_chat_event(row) ||
+		    json_object_get_boolean(ui_field(row, "own")))
+			continue;
+		first = i;
+		ui.unread_on_page++;
+		if (!ui.unread_after && --remaining <= 0)
+			break;
+	}
+	if (ui.unread_first)
+		return count;
+	if (ui.has_older && (ui.unread_after ? !older_row : remaining > 0)) {
+		cache.unread_needs_older = TRUE;
+		return count;
+	}
+	if (first == count)
+		return count;
+	ui.unread_first = ui_read_id(ui_string(
+		json_object_array_get_idx(ui.history, first), "id", NULL));
+	return first;
+}
+
 static void prepare_bubbles(Rect area)
 {
 	cairo_matrix_t matrix;
@@ -2569,12 +2619,20 @@ static void prepare_bubbles(Rect area)
 	int last_date = 0;
 	gint64 last_time = 0;
 	int maxw = MAX(70, area.w - MESSAGE_LEFT - 24);
+	size_t unread = first_unread(count);
+
+	cache.unread_y = -1;
 
 	/* Leave room beside either bubble for an avatar and a short clock. */
 	if (line_style)
 		maxw = MAX(1, MIN(520, MIN(area.w * 3 / 4,
 					   area.w - CHAT_LEFT - 60)));
 	for (size_t i = 0; i < count; i++) {
+		if (i == unread) {
+			cache.unread_y = cache.height;
+			cache.height += DIVIDER_H;
+			last = NULL;
+		}
 		Json *msg = json_object_array_get_idx(ui.history, i);
 		const char *sid =
 			ui_string(msg, "senderId", ui_string(msg, "from", ""));
@@ -2966,6 +3024,118 @@ const char *ui_flex_link_at(int x, int y)
 	Rect body = message_rect(row, ui.conversation);
 
 	return ui_flex_uri_at(row->flex, x - body.x, y - body.y);
+}
+
+static gboolean selectable_text(const struct message_layout *row)
+{
+	return row && row->body && !row->notice &&
+	       !g_strcmp0(ui_string(row->message, "type", ""), "text");
+}
+
+static Rect history_text_rect(const struct message_layout *row)
+{
+	Rect r = message_rect(row, ui.conversation);
+
+	if (cache.line_style) {
+		r.x += BUBBLE_PAD_X + row->text_origin;
+		r.y += BUBBLE_PAD_Y;
+	}
+	r.y += row->reply_h;
+	return r;
+}
+
+const char *ui_history_text_at(int x, int y)
+{
+	struct message_layout *row = bubble_at(x, y);
+	int index, trailing;
+
+	if (!selectable_text(row) ||
+	    !contains_point(message_rect(row, ui.conversation), x, y))
+		return NULL;
+	Rect text = history_text_rect(row);
+
+	if (y >= text.y &&
+	    pango_layout_xy_to_index(row->body, (x - text.x) * PANGO_SCALE,
+				     (y - text.y) * PANGO_SCALE, &index,
+				     &trailing))
+		return ui_string(row->message, "id", NULL);
+	return NULL;
+}
+
+gboolean ui_history_text_range(const char *id, int x, int y, int clicks,
+			       int *start, int *end)
+{
+	if (!id || !cache.rows || cache.source != ui.history)
+		return FALSE;
+	for (guint i = 0; i < cache.rows->len; i++) {
+		struct message_layout *row =
+			&g_array_index(cache.rows, struct message_layout, i);
+
+		if (g_strcmp0(id, ui_string(row->message, "id", NULL)) ||
+		    !selectable_text(row))
+			continue;
+		Rect rect = history_text_rect(row);
+		const char *text = pango_layout_get_text(row->body);
+		int index, trailing;
+
+		pango_layout_xy_to_index(row->body, (x - rect.x) * PANGO_SCALE,
+					 (y - rect.y) * PANGO_SCALE, &index,
+					 &trailing);
+		*start = *end =
+			g_utf8_offset_to_pointer(text + index, trailing) - text;
+		if (clicks >= 3) {
+			int line_index, x_pos;
+
+			pango_layout_index_to_line_x(row->body, index, FALSE,
+						     &line_index, &x_pos);
+			PangoLayoutLine *line = pango_layout_get_line_readonly(
+				row->body, line_index);
+
+			*start = line->start_index;
+			*end = *start + line->length;
+		} else if (clicks == 2) {
+			int count, pos = g_utf8_pointer_to_offset(text,
+								  text + index);
+			const PangoLogAttr *attrs =
+				pango_layout_get_log_attrs_readonly(row->body,
+								    &count);
+			int left = pos, right = MIN(count - 1, pos + 1);
+
+			while (left > 0 && !attrs[left].is_word_boundary)
+				left--;
+			while (right < count - 1 &&
+			       !attrs[right].is_word_boundary)
+				right++;
+			*start = g_utf8_offset_to_pointer(text, left) - text;
+			*end = g_utf8_offset_to_pointer(text, right) - text;
+		}
+		return TRUE;
+	}
+	return FALSE;
+}
+
+char *ui_history_selection_text(Json *row)
+{
+	const char *id = ui.history_selection;
+	int a = MIN(ui.history_anchor, ui.history_cursor);
+	int b = MAX(ui.history_anchor, ui.history_cursor);
+
+	if (!id || a == b || !cache.rows || cache.source != ui.history ||
+	    (row && g_strcmp0(id, ui_string(row, "id", NULL))))
+		return NULL;
+	for (guint i = 0; i < cache.rows->len; i++) {
+		struct message_layout *item =
+			&g_array_index(cache.rows, struct message_layout, i);
+
+		if (!selectable_text(item) ||
+		    g_strcmp0(id, ui_string(item->message, "id", NULL)))
+			continue;
+		const char *text = pango_layout_get_text(item->body);
+
+		if ((size_t)b <= strlen(text))
+			return g_strndup(text + a, b - a);
+	}
+	return NULL;
 }
 
 char *ui_text_link_at(int x, int y)
@@ -3382,6 +3552,21 @@ static void file_card_draw(Json *message, Rect r)
 	     UI_ACCENT, FALSE);
 }
 
+static void paint_history_text(const struct message_layout *row, guint ink)
+{
+	Rect text = history_text_rect(row);
+	int a = MIN(ui.history_anchor, ui.history_cursor);
+	int b = MAX(ui.history_anchor, ui.history_cursor);
+
+	if (selectable_text(row) && ui.history_selection && a < b &&
+	    !g_strcmp0(ui.history_selection,
+		       ui_string(row->message, "id", NULL)) &&
+	    (size_t)b <= strlen(pango_layout_get_text(row->body)))
+		compose_selection(row->body, a, b, text.x, text.y,
+				  UI_TEXT_SELECTION);
+	paint(row->body, text.x, text.y, ink);
+}
+
 static void text_bubble(const struct message_layout *r, Rect body)
 {
 	guint fill = r->mine ? UI_BUBBLE_OUT : UI_BUBBLE_IN;
@@ -3402,9 +3587,7 @@ static void text_bubble(const struct message_layout *r, Rect body)
 	}
 	draw_reply_quote(r, body.x + BUBBLE_PAD_X, body.y + BUBBLE_PAD_Y,
 			 MAX(1, body.w - 2 * BUBBLE_PAD_X), r->mine);
-	paint(r->body, body.x + BUBBLE_PAD_X + r->text_origin,
-	      body.y + BUBBLE_PAD_Y + r->reply_h,
-	      r->mine ? UI_BUBBLE_OUT_INK : UI_BUBBLE_IN_INK);
+	paint_history_text(r, r->mine ? UI_BUBBLE_OUT_INK : UI_BUBBLE_IN_INK);
 }
 
 static PangoLayout *read_status_layout(int count)
@@ -3524,6 +3707,51 @@ static double reveal_history(void)
 		g_clear_pointer(&reveal.waiting, g_free);
 	}
 	return ui_glide_left(&reveal.fade, frame_us);
+}
+
+static void draw_unread(Rect area)
+{
+	ui.unread_pill = (Rect){ 0 };
+	if (!ui.unread_count || area.w < 48 || area.h < 40)
+		return;
+	int y = area.y + cache.unread_y - ui.history_offset;
+	g_autofree char *label =
+		g_strdup_printf(_("Unread messages below (%d)"),
+				(int)MIN(ui.unread_count, G_MAXINT));
+
+	if (cache.unread_y >= 0 && y + DIVIDER_H > area.y &&
+	    y < area.y + area.h) {
+		box(area.x + 12, y + 4, area.w - 24, DIVIDER_H - 8, 10,
+		    UI_INPUT);
+		centered(label,
+			 (Rect){ area.x + 12, y + 4, area.w - 24,
+				 DIVIDER_H - 8 },
+			 13, 600, UI_ACCENT);
+		return;
+	}
+	if (!ui.history || ui.older_pending)
+		return;
+	gboolean up = cache.unread_y >= 0 ? y < area.y :
+					    cache.unread_needs_older;
+	if (cache.unread_y < 0 && !up && !ui.older_page)
+		return;
+	ui.unread_jump = cache.unread_y >= 0 ? 0 : up ? -1 : 1;
+	ui.unread_offset = cache.unread_y;
+	/* The arrow points to where the first unread message is. */
+	g_autofree char *count = g_strdup_printf(
+		_("Unread messages (%d)"), (int)MIN(ui.unread_count, G_MAXINT));
+	g_autofree char *caption =
+		g_strdup_printf("%s  %s", up ? "↑" : "↓", count);
+	int w = MIN(area.w - 24, ui_text_width(caption, 13, 600) + 30);
+
+	ui.unread_pill = (Rect){ area.x + (area.w - w) / 2,
+				 up ? area.y + 8 : area.y + area.h - 36, w,
+				 28 };
+	Rect pill = ui.unread_pill;
+
+	box(pill.x, pill.y, pill.w, pill.h, 14, UI_RAISED);
+	outline(pill, 14, UI_LINE, 1);
+	centered(caption, pill, 13, 600, UI_HEADING);
 }
 
 static void message_rows(Rect area)
@@ -3659,7 +3887,7 @@ static void message_rows(Rect area)
 			text_bubble(r, body);
 		else {
 			draw_reply_quote(r, x, y, r->w, FALSE);
-			paint(r->body, x, y + r->reply_h, UI_BODY);
+			paint_history_text(r, UI_BODY);
 		}
 		if ((int)i == hover && r->has_links) {
 			g_autofree char *url =
@@ -3690,6 +3918,7 @@ static void message_rows(Rect area)
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, 1. - fade);
 	}
+	draw_unread(area);
 }
 
 enum header_icon {
@@ -4242,14 +4471,50 @@ static void disable_renderer(void)
 	g_clear_pointer(&ui.buffer, SDL_FreeSurface);
 }
 
+/*
+ * The backing image's pixels are a mapping of their own. A resize moves
+ * its pages with mremap() instead of holding the old and new image at
+ * once, and releasing it hands every page straight back to the kernel.
+ */
+static struct {
+	void *pixels;
+	size_t size;
+} backing;
+
+static void free_backing(void)
+{
+	g_clear_pointer(&ui.buffer, SDL_FreeSurface);
+	line_vm_free(backing.pixels, backing.size);
+	backing.pixels = NULL;
+	backing.size = 0;
+}
+
 static SDL_Surface *backing_buffer(int width, int height)
 {
 	if (ui.buffer && (ui.buffer->w != width || ui.buffer->h != height))
 		g_clear_pointer(&ui.buffer, SDL_FreeSurface);
-	if (!ui.buffer)
-		ui.buffer = SDL_CreateRGBSurfaceWithFormat(
-			0, width, height, 32, SDL_PIXELFORMAT_RGB888);
+	if (!ui.buffer && width > 0 && height > 0 && width <= INT_MAX / 4) {
+		size_t pitch = (size_t)width * 4, size = pitch * height;
+		void *pixels =
+			line_vm_resize(backing.pixels, backing.size, size);
+
+		if (!pixels)
+			return NULL;
+		backing.pixels = pixels;
+		backing.size = size;
+		ui.buffer = SDL_CreateRGBSurfaceWithFormatFrom(
+			pixels, width, height, 32, (int)pitch,
+			SDL_PIXELFORMAT_RGB888);
+	}
 	return ui.buffer;
+}
+
+void ui_draw_release_memory(void)
+{
+	/* The next frame redraws everything, as after a resize. */
+	ui_gpu_trim();
+	g_clear_pointer(&canvas_texture, SDL_DestroyTexture);
+	free_backing();
 }
 
 static int copy_canvas(void)
@@ -4330,6 +4595,40 @@ static void native_scroll_scene(struct gpu_scene *scene)
 		};
 }
 
+/*
+ * The native renderer failed for good: move to a window SDL can draw
+ * into, as a Vulkan window cannot provide an SDL2 software surface.
+ */
+static void leave_native_window(void)
+{
+	ui_media_leave_fullscreen();
+	int x, y, w, h, min_w, min_h;
+	SDL_Window *old = ui.window;
+	Uint32 flags = SDL_GetWindowFlags(old) &
+		       (SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
+			SDL_WINDOW_MAXIMIZED);
+
+	SDL_GetWindowPosition(old, &x, &y);
+	SDL_GetWindowSize(old, &w, &h);
+	SDL_GetWindowMinimumSize(old, &min_w, &min_h);
+	SDL_Window *next =
+		SDL_CreateWindow(SDL_GetWindowTitle(old), x, y, w, h, flags);
+
+	ui_gpu_close();
+	ui_draw_reset_renderer();
+	ui_media_reset_renderer();
+	if (next) {
+		ui.window = next;
+		SDL_DestroyWindow(old);
+		SDL_SetWindowMinimumSize(next, min_w, min_h);
+		if (ui_draw_init())
+			return;
+	}
+	g_printerr("Avernella: could not recover the display: %s\n",
+		   SDL_GetError());
+	ui.quitting = TRUE;
+}
+
 static gboolean present_native(SDL_Rect dirty)
 {
 	struct gpu_scene scene = {
@@ -4362,33 +4661,7 @@ static gboolean present_native(SDL_Rect dirty)
 	ui.dirty = TRUE;
 	if (!result)
 		return FALSE;
-	/* A Vulkan window cannot provide an SDL2 software window surface. */
-	ui_media_leave_fullscreen();
-	int x, y, w, h, min_w, min_h;
-	SDL_Window *old = ui.window;
-	Uint32 flags = SDL_GetWindowFlags(old) &
-		       (SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
-			SDL_WINDOW_MAXIMIZED);
-
-	SDL_GetWindowPosition(old, &x, &y);
-	SDL_GetWindowSize(old, &w, &h);
-	SDL_GetWindowMinimumSize(old, &min_w, &min_h);
-	SDL_Window *next =
-		SDL_CreateWindow(SDL_GetWindowTitle(old), x, y, w, h, flags);
-
-	ui_gpu_close();
-	ui_draw_reset_renderer();
-	ui_media_reset_renderer();
-	if (next) {
-		ui.window = next;
-		SDL_DestroyWindow(old);
-		SDL_SetWindowMinimumSize(next, min_w, min_h);
-		if (ui_draw_init())
-			return FALSE;
-	}
-	g_printerr("Avernella: could not recover the display: %s\n",
-		   SDL_GetError());
-	ui.quitting = TRUE;
+	leave_native_window();
 	return FALSE;
 }
 
@@ -4416,9 +4689,10 @@ static gboolean reusable_history(SDL_Surface *target, SDL_Rect *pixels)
 	Rect r = ui.conversation;
 
 	if ((!ui.renderer && !ui_gpu_active()) || !ui.connected ||
-	    !ui.selected || !ui.history || !ui_chat_visible() ||
-	    ui_friends_active() || ui_media_layer() ||
-	    ui_profile_toast_visible() || ui.stage_h || ui_emoji_deadline() ||
+	    ui.unread_count || ui.history_selection || !ui.selected ||
+	    !ui.history || !ui_chat_visible() || ui_friends_active() ||
+	    ui_media_layer() || ui_profile_toast_visible() || ui.stage_h ||
+	    ui_emoji_deadline() ||
 	    ui_animation_deadline(g_get_monotonic_time()) || !cache.rows ||
 	    cache.source != ui.history || cache.width != r.w ||
 	    ui.stick_bottom || target->h % ui.height || target->w % ui.width ||
@@ -4574,6 +4848,15 @@ static void draw_frame(const Rect *region)
 	gboolean painted_chat = FALSE;
 	double p = 0., dy = 0.;
 	int layer = 0;
+
+	/* The renderer gave its device back while the window was hidden. */
+	if (ui_gpu_suspended()) {
+		if (!ui_gpu_resume()) {
+			leave_native_window();
+			return;
+		}
+		ui_memory_renderer_ready();
+	}
 
 	if (fullscreen)
 		SDL_GetWindowSize(ui.window, &ui.width, &ui.height);

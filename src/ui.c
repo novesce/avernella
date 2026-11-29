@@ -16,6 +16,7 @@
 #include "ui_tray.h"
 #include "ui_window.h"
 #include "ui_instance.h"
+#include "ui_memory.h"
 #include "ui_chat_tools.h"
 #include "ui_emoji.h"
 #include "ui_friends.h"
@@ -401,6 +402,17 @@ static void scroll_to(UiScroll *scroll, int *offset, int target, int maximum)
 	scroll_moved(scroll, offset, sampled);
 }
 
+void ui_unread_clear(void)
+{
+	if (!ui.unread_count)
+		return;
+	ui.unread_count = ui.unread_skipped = ui.unread_on_page = 0;
+	ui.unread_after = ui.unread_last = ui.unread_first = 0;
+	ui.unread_pill = (Rect){ 0 };
+	ui_forget_history();
+	ui.dirty = TRUE;
+}
+
 static void scroll_history(double distance)
 {
 	if (ui.stick_bottom)
@@ -409,6 +421,8 @@ static void scroll_history(double distance)
 		  ui.max_history_offset);
 	ui.stick_bottom = !history_scroll.end_us &&
 			  ui.history_offset == ui.max_history_offset;
+	if (distance > 0 && ui.stick_bottom && !ui.older_page)
+		ui_unread_clear();
 }
 
 static void sample_scroll(gint64 now)
@@ -423,8 +437,11 @@ static void sample_scroll(gint64 now)
 	gboolean history = ui_scroll_sample(&history_scroll, &ui.history_offset,
 					    ui.max_history_offset, now,
 					    ui_reduce_motion());
-	if (moving && !history && ui.history_offset == ui.max_history_offset)
+	if (moving && !history && ui.history_offset == ui.max_history_offset) {
 		ui.stick_bottom = TRUE;
+		if (!ui.older_page)
+			ui_unread_clear();
+	}
 }
 
 static gboolean window_visible(void)
@@ -531,6 +548,7 @@ static struct pending_preview previews[LINE_PREVIEW_COUNT] = {
 
 static void set_string(char **dest, const char *s);
 static void focus_on(Focus focus);
+static void clear_history_selection(void);
 
 static void free_pending_send(gpointer pending)
 {
@@ -1011,9 +1029,10 @@ static void stop_worker(gboolean orderly)
 			/* Even SIGKILL may wait for a stuck device to release. */
 			kill(wire.pid, SIGKILL);
 			if (!reap_worker(wire.pid, WNOHANG))
-				g_thread_unref(g_thread_new(
+				g_thread_unref(line_thread_new(
 					"line-reap", finish_reaping,
-					GINT_TO_POINTER(wire.pid)));
+					GINT_TO_POINTER(wire.pid),
+					LINE_STACK_SMALL, NULL));
 		}
 		g_thread_join(wire.thread);
 		close(wire.fd);
@@ -1149,8 +1168,9 @@ static gboolean start_worker(int credentials_fd)
 	fcntl(wire.fd, F_SETFL, O_NONBLOCK);
 	wire.writes = g_async_queue_new_full(wire_write_free);
 	g_atomic_int_set(&wire.stopping, FALSE);
-	wire.thread = g_thread_new("line-ipc", pump,
-				   GUINT_TO_POINTER(wire.generation));
+	wire.thread = line_thread_new("line-ipc", pump,
+				      GUINT_TO_POINTER(wire.generation),
+				      LINE_STACK_NETWORK, NULL);
 	return TRUE;
 }
 
@@ -1506,6 +1526,8 @@ static void clear_password(void)
 
 static void reset_login(const char *message)
 {
+	clear_history_selection();
+	ui_unread_clear();
 	scrollbar_stop();
 	ui_liff_close();
 	if (ui.connected)
@@ -2040,9 +2062,24 @@ static void highlight(int pos)
 	ui.dirty = TRUE;
 }
 
+static gboolean selecting_history;
+
+static void clear_history_selection(void)
+{
+	if (selecting_history)
+		SDL_CaptureMouse(SDL_FALSE);
+	selecting_history = FALSE;
+	if (ui.history_selection) {
+		g_clear_pointer(&ui.history_selection, g_free);
+		ui.dirty = TRUE;
+	}
+}
+
 static void select_id(const char *id)
 {
 	if (g_strcmp0(ui.selected, id)) {
+		clear_history_selection();
+		ui_unread_clear();
 		remember_draft();
 		ui_media_select_chat();
 		set_string(&ui.selected, id);
@@ -2053,6 +2090,21 @@ static void select_id(const char *id)
 		retry_read_receipt();
 		ui_media_chat_shown();
 		wire.selected_summary = chat_summary(id);
+		Json *summary = wire.selected_summary;
+		UiReadCursor *cursor =
+			wire.read_marks && id ?
+				g_hash_table_lookup(wire.read_marks, id) :
+				NULL;
+
+		ui.unread_after =
+			ui_read_id(ui_string(summary, "lastSeenId", NULL));
+		if (cursor)
+			ui.unread_after =
+				MAX(ui.unread_after, cursor->confirmed);
+		ui.unread_last = ui_read_id(ui_string(summary, "lastId", NULL));
+		if (!ui.unread_last || ui.unread_last > ui.unread_after)
+			ui.unread_count = ui_chat_unread(summary);
+
 		set_text(&ui.message, g_hash_table_lookup(ui.drafts, id));
 		set_json(&ui.history, NULL);
 		set_string(&ui.notice, _("Loading messages…"));
@@ -2127,6 +2179,8 @@ static void show_chats(Json *list)
 		if (ui.selected)
 			ui_find_reset();
 		remember_draft();
+		clear_history_selection();
+		ui_unread_clear();
 		g_clear_pointer(&ui.selected, g_free);
 		update_delivery();
 		ui_chat_announcements_select(NULL);
@@ -2593,6 +2647,7 @@ static void handle_reply(guint id, struct ui_request *saved, Json *result,
 			if (ui.older_page)
 				ui.stick_bottom = TRUE;
 			ui.older_page = FALSE;
+			ui.unread_skipped = 0;
 			ui.has_older = json_object_array_length(result) >= 50;
 			set_json(&ui.history, merged);
 			set_string(&ui.notice, "");
@@ -2662,6 +2717,7 @@ static void handle_reply(guint id, struct ui_request *saved, Json *result,
 		}
 		ui.older_page = TRUE;
 		ui.stick_bottom = TRUE;
+		ui.unread_skipped += ui.unread_on_page;
 		ui_scroll_reset(&history_scroll, 0);
 		set_json(&ui.history, rows);
 		set_string(&ui.notice, "");
@@ -2916,6 +2972,29 @@ static int step(Editor *edit, int dir, gboolean word)
 				    attrs[pos].is_word_end) :
 			!attrs[pos].is_cursor_position);
 	return (int)(g_utf8_offset_to_pointer(s, pos) - s);
+}
+
+/*
+ * Where Backspace stops. Thai and Indic clusters lose one vowel or tone
+ * mark at a time (กู้, then กู, then ก), while emoji sequences and flags go
+ * whole, as Pango's attributes say. Arrows and Delete keep moving by whole
+ * clusters.
+ */
+static int backspace_from(Editor *edit)
+{
+	const char *s = edit->value->str;
+	int chars = (int)g_utf8_strlen(s, -1),
+	    pos = (int)g_utf8_pointer_to_offset(s, s + edit->cursor);
+
+	if (pos <= 0)
+		return 0;
+	g_autofree PangoLogAttr *attrs = g_new0(PangoLogAttr, chars + 1);
+
+	pango_get_log_attrs(s, (int)edit->value->len, -1,
+			    pango_language_get_default(), attrs, chars + 1);
+	if (!attrs[pos].backspace_deletes_character)
+		return step(edit, -1, FALSE);
+	return (int)(g_utf8_prev_char(s + edit->cursor) - s);
 }
 
 void ui_insert(Editor *edit, const char *s)
@@ -3259,8 +3338,12 @@ void ui_edit_key(Editor *edit, SDL_KeyboardEvent k)
 		SDL_free(clip);
 	} else if (code == SDLK_BACKSPACE || code == SDLK_DELETE) {
 		if (edit->anchor == edit->cursor)
-			edit->anchor = step(
-				edit, code == SDLK_BACKSPACE ? -1 : 1, ctrl);
+			edit->anchor =
+				code == SDLK_BACKSPACE && !ctrl ?
+					backspace_from(edit) :
+					step(edit,
+					     code == SDLK_BACKSPACE ? -1 : 1,
+					     ctrl);
 		ui_insert(edit, "");
 	} else if (code == SDLK_HOME || code == SDLK_END || code == SDLK_LEFT ||
 		   code == SDLK_RIGHT) {
@@ -3301,6 +3384,15 @@ static void click(int x, int y)
 		}
 		if (ui_chat_announcements_click(x, y))
 			return;
+		if (inside(ui.unread_pill, x, y)) {
+			if (ui.unread_jump < 0)
+				history_page(FALSE);
+			else if (ui.unread_jump > 0)
+				history_page(TRUE);
+			else
+				ui_history_jump_offset(ui.unread_offset - 12);
+			return;
+		}
 		if (ui.has_older && inside(ui.older_button, x, y)) {
 			history_page(FALSE);
 			return;
@@ -3490,6 +3582,64 @@ static void click(int x, int y)
 	ui.dirty = TRUE;
 }
 
+static gboolean history_selection_event(const SDL_Event *e)
+{
+	if (selecting_history && (e->type == SDL_MOUSEMOTION ||
+				  (e->type == SDL_MOUSEBUTTONUP &&
+				   e->button.button == SDL_BUTTON_LEFT))) {
+		gboolean motion = e->type == SDL_MOUSEMOTION;
+		int x = motion ? e->motion.x : e->button.x;
+		int y = motion ? e->motion.y : e->button.y;
+		int start, end;
+
+		if (ui_history_text_range(ui.history_selection, x, y, 1, &start,
+					  &end))
+			ui.history_cursor = end;
+		ui.dirty = TRUE;
+		if (!motion || !(e->motion.state & SDL_BUTTON_LMASK)) {
+			selecting_history = FALSE;
+			SDL_CaptureMouse(SDL_FALSE);
+			if (!motion && ui.history_cursor == ui.history_anchor &&
+			    !g_strcmp0(ui.history_selection,
+				       ui_history_text_at(x, y)))
+				click(x, y);
+		}
+		return TRUE;
+	}
+	if (e->type == SDL_WINDOWEVENT && selecting_history &&
+	    (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+	     e->window.event == SDL_WINDOWEVENT_HIDDEN))
+		clear_history_selection();
+	if (e->type != SDL_MOUSEBUTTONDOWN)
+		return FALSE;
+	int x = e->button.x, y = e->button.y;
+
+	if (e->button.button == SDL_BUTTON_RIGHT) {
+		Json *row = ui_row_at(x, y);
+
+		if (g_strcmp0(ui.history_selection, ui_string(row, "id", NULL)))
+			clear_history_selection();
+		return FALSE;
+	}
+	clear_history_selection();
+	if (e->button.button != SDL_BUTTON_LEFT || mp.open || !ui.connected ||
+	    !ui_chat_visible() || inside(ui.unread_pill, x, y))
+		return FALSE;
+	const char *id = ui_history_text_at(x, y);
+	int start, end;
+
+	if (!ui_history_text_range(id, x, y, e->button.clicks, &start, &end))
+		return FALSE;
+	ui.history_selection = g_strdup(id);
+	ui.history_anchor = start;
+	ui.history_cursor = end;
+	selecting_history = e->button.clicks <= 1;
+	if (selecting_history)
+		SDL_CaptureMouse(SDL_TRUE);
+	ui.dirty = TRUE;
+	return TRUE;
+}
+
 static enum ui_scrollbar_pane scrollbar_at(int x, int y, Rect *track,
 					   Rect *thumb, int *maximum)
 {
@@ -3517,6 +3667,8 @@ static void scrollbar_to(Rect track, Rect thumb, int maximum, int y)
 		ui.history_offset = offset;
 		ui_scroll_reset(&history_scroll, offset);
 		ui.stick_bottom = offset == maximum;
+		if (ui.stick_bottom && !ui.older_page)
+			ui_unread_clear();
 	}
 }
 
@@ -3589,6 +3741,8 @@ static gboolean scrollbar_pointer(const SDL_Event *e)
 	else {
 		ui_scroll_reset(&history_scroll, ui.history_offset);
 		ui.stick_bottom = ui.history_offset == maximum;
+		if (ui.stick_bottom && !ui.older_page)
+			ui_unread_clear();
 	}
 	if (inside(thumb, x, y))
 		scrollbar_grab = y - thumb.y;
@@ -3772,6 +3926,8 @@ static gboolean sidebar_pointer(const SDL_Event *e)
 
 void ui_event(SDL_Event *e)
 {
+	if (ui_memory_event(e))
+		return;
 	if (activate_event && e->type == activate_event) {
 		g_autofree char *url = e->user.data1;
 
@@ -3787,6 +3943,7 @@ void ui_event(SDL_Event *e)
 	}
 	if (ui_tray_event(e, ui.window, &ui.quitting)) {
 		ui_media_window_visibility(window_visible());
+		ui_memory_visibility(window_visible());
 		ui.dirty = TRUE;
 		return;
 	}
@@ -3864,6 +4021,9 @@ void ui_event(SDL_Event *e)
 		}
 		return;
 	}
+	if (!ui_media_layer() && !ui_friends_active() &&
+	    history_selection_event(e))
+		return;
 	if (ui.scrollbar_drag && scrollbar_pointer(e))
 		return;
 	if (!ui.sidebar_drag_width && e->type == SDL_MOUSEBUTTONDOWN &&
@@ -3900,6 +4060,7 @@ void ui_event(SDL_Event *e)
 		case SDL_WINDOWEVENT_MAXIMIZED:
 		case SDL_WINDOWEVENT_RESTORED:
 			ui_media_window_visibility(window_visible());
+			ui_memory_visibility(window_visible());
 			break;
 		}
 		if (e->window.event == SDL_WINDOWEVENT_CLOSE) {
@@ -3928,6 +4089,17 @@ void ui_event(SDL_Event *e)
 		ui.dirty = TRUE;
 		break;
 	case SDL_KEYDOWN:
+		if (e->key.keysym.sym == SDLK_c &&
+		    e->key.keysym.mod & KMOD_CTRL) {
+			g_autofree char *selection =
+				ui_history_selection_text(NULL);
+
+			if (selection) {
+				SDL_SetClipboardText(selection);
+				break;
+			}
+		}
+		clear_history_selection();
 		key(e->key);
 		break;
 	case SDL_TEXTINPUT:
@@ -4006,6 +4178,7 @@ void ui_show_latest(void)
 {
 	if (!ui.selected || !ui.connected)
 		return;
+	ui_unread_clear();
 	ui.stick_bottom = TRUE;
 	if (wire.history_pending && !ui.older_pending)
 		wire.history_again = TRUE;
@@ -4091,6 +4264,7 @@ int line_ui(int argc, char **argv)
 	wire.refresh_event = wire.packet_event + 1;
 	wire.preview_event = wire.packet_event + 2;
 	activate_event = wire.packet_event + 3;
+	ui_memory_start();
 	if (!ui_instance_watch(activate_event, &error)) {
 		g_printerr("Avernella: %s\n", error->message);
 		goto quit_sdl;
@@ -4120,6 +4294,7 @@ int line_ui(int argc, char **argv)
 	 */
 	line_sandbox_ui_renderer(ui_gpu_active() &&
 				 ui_gpu_device_vendor() != UI_VK_VENDOR_MESA);
+	ui_memory_renderer_ready();
 	if (!g_strcmp0(g_getenv("LINE_STRICT_UI_SANDBOX"), "1"))
 		line_sandbox_ui_confine();
 	SDL_SetWindowMinimumSize(ui.window, 360, 480);
@@ -4191,6 +4366,10 @@ int line_ui(int argc, char **argv)
 					     visual_animation);
 		}
 		SDL_Event e;
+
+		/* Nothing is due: give back what the last burst left free. */
+		if (wait_ms < 0)
+			ui_memory_idle();
 		gboolean received = wait_ms < 0 ?
 					    SDL_WaitEvent(&e) :
 					    SDL_WaitEventTimeout(&e, wait_ms);
@@ -4208,6 +4387,7 @@ int line_ui(int argc, char **argv)
 		}
 	}
 	ui_tray_stop();
+	ui_memory_stop();
 	stop_worker(TRUE);
 	g_clear_pointer(&ui.qr, QRcode_free);
 	ui_media_shutdown();
@@ -4216,6 +4396,7 @@ int line_ui(int argc, char **argv)
 	g_free(wire.jump_message);
 	g_free(wire.jump_pending);
 	g_free(ui.selected);
+	g_free(ui.history_selection);
 	g_clear_pointer(&pending_link, g_free);
 	g_clear_pointer(&mentions, g_hash_table_unref);
 	g_clear_pointer(&wire.outbox, g_hash_table_unref);

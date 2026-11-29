@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "video_record.h"
+#include "line.h"
 #include "gpu_health.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -465,7 +466,8 @@ static gboolean start_recording(gboolean synthetic, guint vendor,
 	}
 	active = job;
 	jobs++;
-	g_thread_unref(g_thread_new("camera-recorder", monitor, job));
+	g_thread_unref(line_thread_new("camera-recorder", monitor, job,
+				       LINE_STACK_SMALL, NULL));
 	g_mutex_unlock(&lock);
 	return TRUE;
 }

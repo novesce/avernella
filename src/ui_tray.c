@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_tray.h"
+#include "line.h"
 #include "ui_lang.h"
 #include "ui_logo.h"
 #include "ui_window.h"
@@ -91,6 +92,7 @@ struct host {
 struct registration {
 	struct host *host;
 	guint generation;
+	gboolean by_path;
 };
 
 struct activation {
@@ -111,6 +113,7 @@ static struct {
 	gint available;
 	gint background;
 	gboolean flatpak, close_pending, minimized;
+	const char *icon_name;
 	guint background_signal;
 	guint pending;
 	struct host hosts[2];
@@ -141,7 +144,7 @@ static gboolean activation_expired(gpointer key, gpointer value, gpointer now)
 
 static void save_activation(const char *sender, const char *token)
 {
-	if (!sender || strlen(token) > 4096)
+	if (!sender || !*sender || !token || strlen(token) > 4096)
 		return;
 	gint64 now = g_get_monotonic_time();
 
@@ -294,6 +297,38 @@ static gboolean request_background(gpointer data)
 }
 
 /* D-Bus StatusNotifierItem pixmaps carry network-order ARGB bytes. */
+/*
+ * Hosts look IconName up in the icon theme first, and some leave an empty
+ * slot when it is missing, as for a build run from its source tree. The
+ * name is offered only when the icon is installed; otherwise IconName is
+ * empty and every host draws IconPixmap.
+ */
+static gboolean icon_installed(const char *name)
+{
+	static const char *const files[] = {
+		"scalable/apps/%.svg", "256x256/apps/%.png",
+		"128x128/apps/%.png",  "64x64/apps/%.png",
+		"48x48/apps/%.png",    "32x32/apps/%.png",
+	};
+	const char *const *system = g_get_system_data_dirs();
+
+	for (gssize d = -1; d < 0 || system[d]; d++) {
+		const char *base = d < 0 ? g_get_user_data_dir() : system[d];
+
+		for (gsize i = 0; i < G_N_ELEMENTS(files); i++) {
+			g_auto(GStrv) parts = g_strsplit(files[i], "%", 2);
+			g_autofree char *file =
+				g_strconcat(parts[0], name, parts[1], NULL);
+			g_autofree char *path = g_build_filename(
+				base, "icons", "hicolor", file, NULL);
+
+			if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
+				return TRUE;
+		}
+	}
+	return FALSE;
+}
+
 static GVariant *pixmaps(gboolean with_icon)
 {
 	GVariantBuilder items;
@@ -339,8 +374,7 @@ static GVariant *property(GDBusConnection *bus, const char *sender,
 	if (!strcmp(name, "Id"))
 		return g_variant_new_string("avernella");
 	if (!strcmp(name, "IconName"))
-		return g_variant_new_string(tray.flatpak ? APP_ID :
-							   "avernella");
+		return g_variant_new_string(tray.icon_name);
 	if (!strcmp(name, "Title"))
 		return g_variant_new_string("Avernella");
 	if (!strcmp(name, "Status"))
@@ -576,12 +610,19 @@ static void check_host(struct host *h)
 				GVariantIter iter;
 				const char *id;
 
+				const char *unique =
+					g_dbus_connection_get_unique_name(
+						tray.bus);
 				g_autofree char *full =
 					g_strconcat(tray.name, ITEM_PATH, NULL);
+				g_autofree char *unique_path =
+					g_strconcat(unique, ITEM_PATH, NULL);
 				g_variant_iter_init(&iter, items);
 				while (g_variant_iter_next(&iter, "&s", &id))
-					if (!strcmp(id, full) ||
-					    !strcmp(id, tray.name)) {
+					if (!g_strcmp0(id, full) ||
+					    !g_strcmp0(id, tray.name) ||
+					    !g_strcmp0(id, unique_path) ||
+					    !g_strcmp0(id, unique)) {
 						h->visible = TRUE;
 						break;
 					}
@@ -590,6 +631,8 @@ static void check_host(struct host *h)
 	}
 	availability();
 }
+
+static void register_item(struct host *host, gboolean by_path);
 
 static void registered(GObject *source, GAsyncResult *result, gpointer data)
 {
@@ -601,6 +644,10 @@ static void registered(GObject *source, GAsyncResult *result, gpointer data)
 	if (job->generation != job->host->generation ||
 	    g_cancellable_is_cancelled(tray.cancel))
 		return;
+	if (!reply && !job->by_path) {
+		register_item(job->host, TRUE);
+		return;
+	}
 	job->host->registered = reply != NULL;
 	check_host(job->host);
 }
@@ -618,12 +665,18 @@ static void owner_changed(GObject *obj, GParamSpec *pspec, gpointer user)
 
 	if (!owner || g_cancellable_is_cancelled(tray.cancel))
 		return;
+	register_item(h, FALSE);
+}
+
+static void register_item(struct host *host, gboolean by_path)
+{
 	struct registration *job = g_new(struct registration, 1);
-	*job = (struct registration){ h, h->generation };
+
+	*job = (struct registration){ host, host->generation, by_path };
 	tray.pending++;
-	g_autoptr(GVariant) args =
-		g_variant_ref_sink(g_variant_new("(s)", tray.name));
-	g_dbus_proxy_call(h->proxy, "RegisterStatusNotifierItem", args,
+	g_autoptr(GVariant) args = g_variant_ref_sink(
+		g_variant_new("(s)", by_path ? ITEM_PATH : tray.name));
+	g_dbus_proxy_call(host->proxy, "RegisterStatusNotifierItem", args,
 			  G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, tray.cancel,
 			  registered, job);
 }
@@ -643,9 +696,22 @@ static void watcher_properties(GDBusProxy *proxy, GVariant *changes,
 			       const char *const *invalid, gpointer user)
 {
 	(void)proxy;
-	(void)changes;
-	(void)invalid;
-	check_host(user);
+	const char *const names[] = { "RegisteredStatusNotifierItems",
+				      "IsStatusNotifierHostRegistered" };
+
+	for (guint i = 0; i < G_N_ELEMENTS(names); i++) {
+		g_autoptr(GVariant) value =
+			changes && g_variant_is_of_type(
+					   changes, G_VARIANT_TYPE_VARDICT) ?
+				g_variant_lookup_value(changes, names[i],
+						       NULL) :
+				NULL;
+
+		if (value || (invalid && g_strv_contains(invalid, names[i]))) {
+			check_host(user);
+			break;
+		}
+	}
 }
 
 static void lost_bus(GDBusConnection *bus, gboolean vanished, GError *error,
@@ -772,6 +838,9 @@ void ui_tray_start(void)
 	}
 	tray.flatpak = !g_strcmp0(g_getenv("FLATPAK_ID"), APP_ID) ||
 		       g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS);
+	tray.icon_name = tray.flatpak ? APP_ID : "avernella";
+	if (!icon_installed(tray.icon_name))
+		tray.icon_name = "";
 	tray.name = tray.flatpak ?
 			    g_strdup(TRAY_BUS) :
 			    g_strdup_printf("org.kde.StatusNotifierItem-%u-1",
@@ -781,7 +850,8 @@ void ui_tray_start(void)
 	tray.cancel = g_cancellable_new();
 	tray.activations = g_hash_table_new_full(g_str_hash, g_str_equal,
 						 g_free, free_activation);
-	tray.thread = g_thread_try_new("line-tray", service, NULL, NULL);
+	tray.thread = line_thread_new("line-tray", service, NULL,
+				      LINE_STACK_DBUS, NULL);
 	if (!tray.thread)
 		ui_tray_stop();
 }

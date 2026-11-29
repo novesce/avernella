@@ -59,6 +59,8 @@ seccomp ของ Key Vault จำกัดการสื่อสารไว�
 | พูลถอดรหัสรูป (1 เธรด) | `start_decode()` ใน [`ui_media.c`](../../src/ui_media.c) | ถอดรหัสรูป ภาพย่อ และเฟรมแอนิเมชัน ภายใต้ `SCHED_BATCH` |
 | `avernella-liff` | [`ui_liff.c`](../../src/ui_liff.c) | รอ `recv()` บนซ็อกเก็ตของเบราว์เซอร์ และส่ง SDL event เมื่อเบราว์เซอร์ส่งข้อความมา |
 | `line-tray` | [`ui_tray.c`](../../src/ui_tray.c) | รันบริการ D-Bus ของ StatusNotifierItem |
+| `line-memory` | [`ui_memory.c`](../../src/ui_memory.c) | หลับใน `epoll` บนตัวจับแรงกดดันหน่วยความจำ ตัวจับเวลาของหน้าต่างที่ซ่อนและของตัวเรนเดอร์ และ signalfd เมื่อตั้ง `LINE_DEBUG_MEMORY` |
+| `line-poster` | `start_poster()` ใน `ui_media.c` | เรียก FFmpeg หนึ่งครั้งเพื่อสร้างภาพตัวอย่างของข้อความวิดีโอ |
 | `line-notify` | [`ui_notifications.c`](../../src/ui_notifications.c) | ส่งการแจ้งเตือนบนเดสก์ท็อปหนึ่งครั้ง |
 | `line-screenshot` | `ui_media_screenshot()` | รอ portal จับภาพหน้าจอ |
 | `line-player`, `line-player-render` | [`media_player.c`](../../src/media_player.c) | ติดตามเหตุการณ์จาก libmpv ของวิดีโอที่แนบมา วาดแต่ละเฟรมที่ mpv ส่งมาแล้วแปลงเป็น I420 บิลด์ที่ไม่มี libmpv ใช้ `line-player` ใน [`video_play.c`](../../src/video_play.c) เฝ้าโปรเซสลูก `ffplay` แทน |
@@ -84,7 +86,7 @@ UI เริ่ม worker ด้วย `SDL_NO_SIGNAL_HANDLERS=1` เพื่�
 
 ### ลูปหลักของ worker
 
-`worker()` รอใน `poll()` บน descriptor สี่ตัว และจัดการตัวที่พร้อม
+`worker()` รอ descriptor เหล่านี้ และจัดการตัวที่พร้อม การรอทำผ่านริง io_uring ([`event_ring.c`](../../src/event_ring.c)) ที่มีความหมายเดียวกับ `poll()` คือ `POLL_ADD` แบบครั้งเดียวต่อ descriptor ที่ลงทะเบียนไว้ ตั้งใหม่หลังทำงาน และเรียก `io_uring_submit_and_wait_timeout()` หนึ่งครั้งต่อรอบ ริงถูกสร้างก่อนแซนด์บ็อกซ์ และเคอร์เนลจำกัดสิทธิ์ก่อนเปิดใช้ คือรับเฉพาะ `POLL_ADD`, `READ_FIXED` และ `ASYNC_CANCEL` บน descriptor ที่ลงทะเบียนไว้เท่านั้น และรับเฉพาะการปรับตารางไฟล์ เมื่อเคอร์เนล โปรไฟล์คอนเทนเนอร์ หรือ `LINE_DISABLE_IO_URING=1` ปฏิเสธ io_uring ลูปจะใช้ `poll()`
 
 | Descriptor | พร้อมเมื่อ | ตัวจัดการ |
 | ---------- | ---------- | --------- |
@@ -92,6 +94,8 @@ UI เริ่ม worker ด้วย `SDL_NO_SIGNAL_HANDLERS=1` เพื่�
 | `image_wake` (eventfd) | เธรดรูปดาวน์โหลดเสร็จ | `finish_images()` |
 | eventfd ของ live-sync | เธรด long poll มี operation หรือโทเค็นที่ถูกหมุนเวียน | `live_operations()` |
 | `timer` (timerfd แบบครั้งเดียว) | ถึงเวลางานบำรุงรักษา | `sync_revision()`: ต่ออายุโทเค็น หมดอายุคำเชิญโทร และตรวจ revision สำรองเมื่อ long poll มีปัญหา |
+| signalfd (SIGUSR2 เมื่อตั้ง `LINE_DEBUG_MEMORY`) | มีคำขอรายงานหน่วยความจำ ริงอ่านข้อมูลสัญญาณลงบัฟเฟอร์ที่ลงทะเบียนไว้ | `line_memory_signal_report()` |
+| ตัวจับแรงกดดันหน่วยความจำ (`/proc/pressure/memory`) | งานในระบบรอหน่วยความจำ 200 ms ภายใน 2 วินาที | `worker_trim()` |
 
 คำขอถูกประมวลผลทีละตัวตามลำดับ RPC ที่ช้าจึงทำให้คำขอถัดไปรอ ตั้งใจทำแบบนี้เพื่อให้สถานะเซสชันอยู่ในเธรดเดียว ส่วน long poll และการดาวน์โหลดแบบไม่ระบุตัวตนรันในเธรดของตัวเอง จึงไม่ต้องรอหลังการส่งข้อความ
 
@@ -315,13 +319,18 @@ Avernella พึ่งพาเคอร์เนลและ glibc แทนเ
 - `posix_spawn_file_actions_addclosefrom_np` เพื่อให้โปรเซสลูกได้รับเฉพาะ descriptor ที่จำเป็น
 
 **การรอโดยไม่ใช้ตัวจับเวลา**
-- worker หลับใน `poll()` บนซ็อกเก็ต eventfd สองตัว และ `timerfd` แบบครั้งเดียว ตื่นเฉพาะเมื่อมีเหตุการณ์
+- worker หลับในการรอของ io_uring ที่จำกัดสิทธิ์ (หรือ `poll()`) บนซ็อกเก็ต eventfd สองตัว `timerfd` แบบครั้งเดียว signalfd และตัวจับแรงกดดันหน่วยความจำ ตื่นเฉพาะเมื่อมีเหตุการณ์
 - long poll แทนการตรวจเป็นระยะ การตรวจ revision สำรองทำเฉพาะตอนที่ long poll มีปัญหา
 - UI รอใน `SDL_WaitEventTimeout` ตามเวลาที่เหลือถึงเฟรมหรือขั้นแอนิเมชันถัดไป และรอไม่มีกำหนดเมื่อไม่มีอะไรขยับหรือหน้าต่างถูกซ่อน
 
 **หน่วยความจำ** ([`tune.c`](../../src/tune.c))
-- `mallopt` ตั้งให้มี malloc arena สองตัว เกณฑ์ mmap 128 KiB และเกณฑ์ trim 512 KiB บัฟเฟอร์รูปขนาดใหญ่จึงคืนให้เคอร์เนลทันทีที่ปล่อย
-- UI เรียก `malloc_trim` เมื่อหน้าต่างเสียโฟกัส
+- constructor ใน [`memory.c`](../../src/memory.c) ทำงานก่อน `main()`: malloc arena เดียว (`M_ARENA_MAX`) บล็อกตั้งแต่ 16 KiB ขึ้นไปมาจาก `mmap()` เพื่อให้ `free()` คืนหน่วยความจำทันที และ `realloc()` ย้ายหน้าด้วย `mremap()` เกณฑ์ trim 16 KiB และไม่มี top padding `LINE_MALLOC=default` คงค่าตั้งต้นของ glibc ไว้
+- `malloc_trim(0)` ทำงานหลังงานช่วงหนัก ก่อน UI รอโดยไม่มีงานนัดไว้ เมื่อหน้าต่างเสียโฟกัส และเมื่อหน่วยความจำตึง
+- ภาพพื้นหลังของหน้าต่างเป็น mapping ของตัวเองที่ปรับขนาดด้วย `mremap()` รูปที่ถอดรหัสขนาดใหญ่ได้หน้าหน่วยความจำของตัวเอง ทำเครื่องหมาย `MADV_MERGEABLE` ให้ Kernel Samepage Merging ในระบบที่เปิดใช้ (เฉพาะใน UI เพราะการรวมหน้าทำให้โปรเซสอื่นวัดเวลาได้ และ worker ถือกุญแจ)
+- สิบวินาทีหลังตัวเรนเดอร์เปิด คอมไพเลอร์ shader ของไดรเวอร์ GPU และไดรเวอร์ของ GPU ที่ไม่ได้เลือก (`libnvidia-gpucomp`, `libLLVM`, RADV และอื่น ๆ) จะถูก page out ด้วย `process_madvise(MADV_PAGEOUT)` บน pidfd ของโปรเซสเอง หรือ `madvise()` เมื่อใช้ไม่ได้
+- เมื่อหน้าต่างถูกซ่อนนาน 15 วินาที (เธรด `line-memory` และ `timerfd`) UI ปล่อย layout ข้อความ ภาพพื้นหลัง และบัฟเฟอร์อัปโหลดของ GPU ปิดอุปกรณ์และ instance ของ Vulkan (loader ปลดไลบรารีไดรเวอร์ เมื่อแสดงหน้าต่างอีกครั้งจะเปิดใหม่จาก pipeline cache) และ page out โค้ดของตัวเอง ข้อมูลของ UI เองจะถูก page out เฉพาะเมื่อ swap อยู่ใน RAM (zram) ข้อความแชตจึงไม่ไปถึงดิสก์ UI ขอให้ worker ลดหน่วยความจำด้วย worker page out เฉพาะโค้ดแบบอ่านอย่างเดียว ไม่แตะข้อมูลซึ่งมีเซสชันและกุญแจ
+- ตัวจับแรงกดดันหน่วยความจำ (`/proc/pressure/memory` 200 ms ใน 2 วินาที ใช้ได้โดยไม่ต้องมีสิทธิ์พิเศษตั้งแต่ Linux 6.5) ปล่อยแคชชุดเดียวกันเมื่อระบบหน่วยความจำตึง ไม่เกินทุก 30 วินาที `LINE_DISABLE_MEMORY_PRESSURE=1` ปิดการทำงานนี้
+- เธรดช่วยงานได้สแตก 128 KiB ถึง 1 MiB (`line_thread_new()`) แทน 8 MiB ของ glibc
 - ภาพย่อใช้แคชร่วม 12 MiB แอนิเมชันมีงบ 32 MiB
 - รูปข้ามโปรเซสเป็น memfd ที่ปิดผนึกแทนการคัดลอก
 
@@ -351,7 +360,7 @@ worker ถือความลับทั้งหมดและแยกว�
 | ---- | -------- | ------------ |
 | `PR_SET_DUMPABLE 0` | ทุกรุ่น | โปรเซสอื่นของผู้ใช้คนเดียวกันอ่าน `/proc/<pid>/mem`, `fd` หรือ `environ`, `ptrace` โดยไม่มี `CAP_SYS_PTRACE` และ core dump ที่จะมีเซสชันติดไปด้วย |
 | `PR_SET_NO_NEW_PRIVS` | 3.5 | การได้สิทธิ์เพิ่มผ่านโปรแกรม set-user-ID |
-| ตัวกรอง seccomp | 3.5 (ทุกเธรดพร้อมกัน: 3.17) | การพิมพ์ใส่เทอร์มินัลที่ worker สืบทอดมา (ioctl `TIOCSTI` และ `TIOCLINUX`) การรันโปรแกรม (`execve`) namespace ใหม่ (`unshare`, `setns`, `clone` ที่มีธง namespace) การ mount, `ptrace` และ `process_vm_*`, `pidfd_getfd`, `bpf`, `perf_event_open`, `userfaultfd`, `io_uring` การโหลดโมดูลและ kexec การตั้งนาฬิกาและคำสั่งดูแลระบบอื่น ๆ และ system call ABI อื่น (i386, x32) |
+| ตัวกรอง seccomp | 3.5 (ทุกเธรดพร้อมกัน: 3.17) | การพิมพ์ใส่เทอร์มินัลที่ worker สืบทอดมา (ioctl `TIOCSTI` และ `TIOCLINUX`) การรันโปรแกรม (`execve`) namespace ใหม่ (`unshare`, `setns`, `clone` ที่มีธง namespace) การ mount, `ptrace` และ `process_vm_*`, `pidfd_getfd`, `bpf`, `perf_event_open`, `userfaultfd`, `io_uring_setup` (ริงเดียวของ worker มีอยู่ก่อนตัวกรอง และ `io_uring_register` ใช้ได้เฉพาะการปรับตารางไฟล์), `process_madvise` ที่ไม่ใช่ `MADV_COLD` หรือ `MADV_PAGEOUT` การโหลดโมดูลและ kexec การตั้งนาฬิกาและคำสั่งดูแลระบบอื่น ๆ และ system call ABI อื่น (i386, x32) |
 | Landlock ABI 4 | 6.7 | TCP socket ที่รอรับการเชื่อมต่อ |
 | Landlock ABI 6 | 6.12 | การส่งสัญญาณไปยังโปรเซสนอก worker |
 
@@ -391,7 +400,7 @@ UI ไม่ถูกจำกัดแบบเดียวกับ worker เ
 - MTE เขียนไว้แล้วแต่ยังไม่ได้ทดสอบ เพราะเครื่องนี้เป็น x86-64 บอร์ด Jetson ส่วนใหญ่ไม่มี MTE (Cortex-A78AE ของ Orin ไม่มี)
 - รูป สติกเกอร์ และเฟรม APNG ยังถูกถอดรหัสใน UI ด้วย libpng, libjpeg-turbo และ libwebp การย้ายการถอดรหัสไปไว้ใน worker หรือในโปรแกรมช่วยที่มีตัวกรอง seccomp ของตัวเองและไม่มีอะไรอื่น จะปกป้อง UI ได้ดีที่สุด และเป็นงานใหญ่ที่สุดที่เหลืออยู่
 
-Avernella ไม่ใช้ io_uring I/O ของ worker มีแค่ซ็อกเก็ตไม่กี่ตัวกับไฟล์เล็ก ๆ ซึ่ง `poll()` และการอ่านธรรมดาก็มีต้นทุนต่ำอยู่แล้ว และหลายระบบปิด io_uring ไว้ (`kernel.io_uring_disabled` โปรไฟล์ของคอนเทนเนอร์และ Flatpak) แซนด์บ็อกซ์ปฏิเสธ io_uring ซึ่งตัดส่วนติดต่อของเคอร์เนลนี้ออกจากมือผู้โจมตี
+ลูปหลักของ worker ทำงานบนริง io_uring หนึ่งริงที่สร้างก่อนตัวกรอง คำขอในริงไม่ผ่าน seccomp จึงต้องจำกัดสิทธิ์ริงก่อนเปิดใช้ (`IORING_REGISTER_RESTRICTIONS`) คือรับเฉพาะ `POLL_ADD`, `READ_FIXED` และ `ASYNC_CANCEL` ที่ตั้ง `IOSQE_FIXED_FILE` บน descriptor ที่ worker ลงทะเบียนไว้ และหลังจากนั้นรับเฉพาะ `IORING_REGISTER_FILES_UPDATE` คำขออย่าง `openat` หรือ `connect` จะล้มเหลวด้วย `EACCES` ภายในริง `io_uring_setup` ยังถูกปฏิเสธ ไลบรารีใดจึงสร้างริงของตัวเองไม่ได้ หลายระบบปิด io_uring ไว้ (`kernel.io_uring_disabled` โปรไฟล์ของคอนเทนเนอร์และ Flatpak) ในกรณีนั้นลูปจะใช้ `poll()`
 
 ## สรุปเส้นแบ่งด้านความปลอดภัย
 

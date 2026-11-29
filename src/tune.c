@@ -7,7 +7,6 @@
 #include "codec_affinity.h"
 #include <gio/gio.h>
 #include <errno.h>
-#include <malloc.h>
 #include <sched.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -28,18 +27,6 @@ struct line_sched_attr {
 /* Fair-class slice for call media, and a floor of a quarter of a CPU. */
 #define LINE_MEDIA_SLICE_NS 1000000
 #define LINE_MEDIA_UTIL_MIN 256
-
-void line_tune_process(void)
-{
-	/*
-	 * Two malloc arenas are plenty for a handful of threads and keep the
-	 * resident heap small. Buffers of 128 KiB and more (pictures, video
-	 * frames) come from mmap, so freeing one returns it to the kernel.
-	 */
-	mallopt(M_ARENA_MAX, 2);
-	mallopt(M_MMAP_THRESHOLD, 128 * 1024);
-	mallopt(M_TRIM_THRESHOLD, 512 * 1024);
-}
 
 /*
  * Ask EEVDF (Linux 6.12 and later) for a short slice, so a woken call thread
@@ -197,9 +184,4 @@ void line_tune_thread(enum line_thread_role role)
 		break;
 	}
 	}
-}
-
-void line_trim_memory(void)
-{
-	malloc_trim(64 * 1024);
 }

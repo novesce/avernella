@@ -100,6 +100,27 @@ void ui_gpu_close(void)
 {
 }
 
+/* The scene never hides its window, so the renderer is never suspended. */
+void ui_gpu_trim(void)
+{
+}
+
+bool ui_gpu_suspend(SDL_Window *window)
+{
+	(void)window;
+	return false;
+}
+
+bool ui_gpu_suspended(void)
+{
+	return false;
+}
+
+bool ui_gpu_resume(void)
+{
+	return true;
+}
+
 void ui_gpu_size(int *w, int *h)
 {
 	*w = W;

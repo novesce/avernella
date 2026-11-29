@@ -6,8 +6,10 @@
  * The worker keeps the tokens and keys and parses LINE replies, pictures
  * and call media, so it is where an exploit would land. After start-up it
  * never needs to run a program, create namespaces, trace or read other
- * processes, load BPF or use io_uring, and it never listens on TCP. Each
- * of these is a common step from a memory bug to a persistent foothold.
+ * processes, load BPF or set up io_uring, and it never listens on TCP.
+ * Each of these is a common step from a memory bug to a persistent
+ * foothold. Its one io_uring ring exists before the filter, and the kernel
+ * restricts it to polling and reading its own registered descriptors.
  *
  * - PR_SET_DUMPABLE 0 keeps other processes of the same user out of
  *   /proc/<pid>/mem, fd and environ, stops ptrace without CAP_SYS_PTRACE,
@@ -122,6 +124,10 @@ static guint landlock(void)
 }
 
 #ifdef LINE_AUDIT_ARCH
+#define LINE_IORING_REGISTER_FILES_UPDATE 6
+#define LINE_MADV_COLD 20
+#define LINE_MADV_PAGEOUT 21
+
 struct refusal {
 	int nr, err;
 };
@@ -136,9 +142,6 @@ static const struct refusal refusals[] = {
 	{ SYS_process_vm_writev, EPERM },
 #ifdef SYS_pidfd_getfd
 	{ SYS_pidfd_getfd, EPERM },
-#endif
-#ifdef SYS_process_madvise
-	{ SYS_process_madvise, EPERM },
 #endif
 	/* Namespaces and mounts, the usual way into kernel attack surface. */
 	{ SYS_unshare, EPERM },
@@ -164,9 +167,11 @@ static const struct refusal refusals[] = {
 	{ SYS_bpf, EPERM },
 	{ SYS_perf_event_open, EPERM },
 	{ SYS_userfaultfd, EPERM },
+	/*
+	 * The worker's event ring is set up before this filter and locked
+	 * down by the kernel (event_ring.c); no other ring can be made.
+	 */
 	{ SYS_io_uring_setup, ENOSYS },
-	{ SYS_io_uring_enter, ENOSYS },
-	{ SYS_io_uring_register, ENOSYS },
 	{ SYS_clone3, ENOSYS },
 	/* Administration. */
 	{ SYS_kexec_load, EPERM },
@@ -216,6 +221,28 @@ static gboolean seccomp(void)
 #endif
 	};
 	struct sock_filter tail[] = {
+		/* The event ring may only swap its registered descriptors. */
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_io_uring_register, 0,
+			 4),
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+			 offsetof(struct seccomp_data, args[1])),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
+			 LINE_IORING_REGISTER_FILES_UPDATE, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+#ifdef SYS_process_madvise
+		/*
+		 * Paging out its own cold pages. Another process needs
+		 * CAP_SYS_NICE besides, which the worker never has.
+		 */
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_process_madvise, 0, 5),
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+			 offsetof(struct seccomp_data, args[3])),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, LINE_MADV_COLD, 1, 0),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, LINE_MADV_PAGEOUT, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+#endif
 		/*
 		 * Typing into a terminal the worker inherited (stderr) would
 		 * run commands outside the sandbox. The kernel reads the

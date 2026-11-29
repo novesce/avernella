@@ -59,6 +59,8 @@ It never opens a connection to LINE's RPC servers. Everything it needs from LINE
 | image decoder pool (1 thread) | `start_decode()` in [`ui_media.c`](../../src/ui_media.c) | Decodes pictures, thumbnails and animation frames under `SCHED_BATCH` |
 | `avernella-liff` | [`ui_liff.c`](../../src/ui_liff.c) | Sleeps in `recv()` on the browser socket and posts an SDL event when the browser speaks |
 | `line-tray` | [`ui_tray.c`](../../src/ui_tray.c) | Runs the StatusNotifierItem D-Bus service |
+| `line-memory` | [`ui_memory.c`](../../src/ui_memory.c) | Sleeps in `epoll` on the memory pressure trigger, the hidden-window and renderer timers and, with `LINE_DEBUG_MEMORY`, a signalfd |
+| `line-poster` | `start_poster()` in `ui_media.c` | Runs FFmpeg once to make a video message's poster frame |
 | `line-notify` | [`ui_notifications.c`](../../src/ui_notifications.c) | Sends one desktop notification |
 | `line-screenshot` | `ui_media_screenshot()` | Waits for the screenshot portal |
 | `line-player`, `line-player-render` | [`media_player.c`](../../src/media_player.c) | Follow libmpv's events for a video attachment; draw each frame mpv hands over and turn it into I420. Without libmpv, `line-player` in [`video_play.c`](../../src/video_play.c) watches an `ffplay` child process instead |
@@ -84,7 +86,7 @@ The UI starts the worker with `SDL_NO_SIGNAL_HANDLERS=1` so call audio leaves th
 
 ### The worker's main loop
 
-`worker()` blocks in `poll()` on four descriptors and handles whichever is ready:
+`worker()` waits on these descriptors and handles whichever is ready. It waits on an io_uring ring ([`event_ring.c`](../../src/event_ring.c)) with `poll()`'s meaning: a one-shot `POLL_ADD` per registered descriptor, armed again after it fires, and one `io_uring_submit_and_wait_timeout()` per loop. The ring is made before the sandbox and restricted by the kernel before it is enabled: it accepts only `POLL_ADD`, `READ_FIXED` and `ASYNC_CANCEL` on its own registered descriptors, and only file table updates. Where the kernel, a container profile or `LINE_DISABLE_IO_URING=1` refuses io_uring, the loop uses `poll()`.
 
 | Descriptor | Ready when | Handler |
 | ---------- | ---------- | ------- |
@@ -92,6 +94,8 @@ The UI starts the worker with `SDL_NO_SIGNAL_HANDLERS=1` so call audio leaves th
 | `image_wake` (eventfd) | The image thread finished a download | `finish_images()` |
 | live-sync eventfd | The long-poll thread has operations or a rotated token | `live_operations()` |
 | `timer` (one-shot timerfd) | Maintenance is due | `sync_revision()`: token renewal, call-invite expiry, and the fallback revision check when the long poll is failing |
+| signalfd (SIGUSR2, with `LINE_DEBUG_MEMORY`) | A memory report was asked for; the ring reads the record into its registered buffer | `line_memory_signal_report()` |
+| memory pressure trigger (`/proc/pressure/memory`) | Tasks waited on memory for 200 ms within 2 s | `worker_trim()` |
 
 Requests are processed one at a time, in order. A slow RPC therefore delays the next request. That is deliberate: it keeps session state single-threaded. The long poll and the anonymous downloads run on their own threads so they never wait behind a send.
 
@@ -315,13 +319,18 @@ Avernella leans on the kernel and glibc instead of frameworks. Knowing these hel
 - `posix_spawn_file_actions_addclosefrom_np` so children inherit only the descriptors they need.
 
 **Waiting without timers**
-- The worker sleeps in `poll()` on a socket, two eventfds and a one-shot `timerfd`. It wakes only when something happens.
+- The worker sleeps in one restricted io_uring wait (or `poll()`) on a socket, two eventfds, a one-shot `timerfd`, a signalfd and a pressure trigger. It wakes only when something happens.
 - The long poll replaces periodic checking. The fallback revision check runs only while the long poll is failing.
 - The UI waits in `SDL_WaitEventTimeout` with the time until the next frame or animation step, and waits indefinitely when nothing moves or the window is hidden.
 
 **Memory** ([`tune.c`](../../src/tune.c))
-- `mallopt` sets two malloc arenas, a 128 KiB mmap threshold and a 512 KiB trim threshold, so large picture buffers go back to the kernel when freed.
-- The UI calls `malloc_trim` when the window loses focus.
+- A constructor in [`memory.c`](../../src/memory.c) runs before `main()`: one malloc arena (`M_ARENA_MAX`), blocks of 16 KiB and more from `mmap()` so `free()` returns them at once and `realloc()` moves them with `mremap()`, a 16 KiB trim threshold and no top padding. `LINE_MALLOC=default` keeps glibc's own settings.
+- `malloc_trim(0)` runs after a burst of work, before the UI waits with nothing scheduled, when the window loses focus, and on memory pressure.
+- The backing image is a mapping of its own, resized with `mremap()`. Large decoded pictures get pages of their own, marked `MADV_MERGEABLE` for Kernel Samepage Merging where the system runs it (only in the UI: merging leaks timing to other processes, and the worker holds the keys).
+- Ten seconds after the renderer opens, the GPU driver's shader compilers and the drivers of GPUs it didn't pick (`libnvidia-gpucomp`, `libLLVM`, RADV and others) are paged out with `process_madvise(MADV_PAGEOUT)` on the process's own pidfd, falling back to `madvise()`.
+- After the window has been hidden for 15 s (`line-memory` thread, a `timerfd`), the UI frees its text layouts, backing image and GPU upload buffers, closes the Vulkan device and instance (the loader unloads the driver libraries; showing the window opens them again from the pipeline cache), and pages out its code. It pages out its own data only into swap that lives in RAM (zram), so no message text reaches a disk. It asks the worker to trim too; the worker pages out only its read-only code, never its data, which holds the session and keys.
+- A pressure stall trigger (`/proc/pressure/memory`, 200 ms in 2 s, unprivileged from Linux 6.5) frees the same caches when the system runs short, at most every 30 s. `LINE_DISABLE_MEMORY_PRESSURE=1` turns it off.
+- Helper threads get 128 KiB to 1 MiB stacks (`line_thread_new()`) instead of glibc's 8 MiB.
 - Thumbnails share a 12 MiB cache, animations a 32 MiB budget.
 - Pictures cross processes as sealed memfds instead of copies.
 
@@ -351,7 +360,7 @@ The worker holds every secret and parses everything LINE sends: Thrift replies, 
 | ----- | ------ | ------------- |
 | `PR_SET_DUMPABLE 0` | any | Other processes of the same user reading `/proc/<pid>/mem`, `fd` or `environ`, `ptrace` without `CAP_SYS_PTRACE`, and core dumps that would contain the session |
 | `PR_SET_NO_NEW_PRIVS` | 3.5 | Gaining privilege through a set-user-ID program |
-| seccomp filter | 3.5 (all threads at once: 3.17) | Typing into a terminal the worker inherited (`TIOCSTI` and `TIOCLINUX` ioctls), running programs (`execve`), new namespaces (`unshare`, `setns`, `clone` with namespace flags), mounts, `ptrace` and `process_vm_*`, `pidfd_getfd`, `bpf`, `perf_event_open`, `userfaultfd`, `io_uring`, module and kexec loading, clock setting and other administration calls, and any other system call ABI (i386, x32) |
+| seccomp filter | 3.5 (all threads at once: 3.17) | Typing into a terminal the worker inherited (`TIOCSTI` and `TIOCLINUX` ioctls), running programs (`execve`), new namespaces (`unshare`, `setns`, `clone` with namespace flags), mounts, `ptrace` and `process_vm_*`, `pidfd_getfd`, `bpf`, `perf_event_open`, `userfaultfd`, `io_uring_setup` (the worker's one ring exists before the filter; `io_uring_register` may only update its file table), `process_madvise` with any advice but `MADV_COLD` and `MADV_PAGEOUT`, module and kexec loading, clock setting and other administration calls, and any other system call ABI (i386, x32) |
 | Landlock ABI 4 | 6.7 | Listening TCP sockets |
 | Landlock ABI 6 | 6.12 | Signals to processes outside the worker |
 
@@ -391,7 +400,7 @@ The UI is not confined like the worker: it starts the WebKit browser helper, who
 - MTE is implemented but untested, because this machine is x86-64. Most Jetson boards don't have it (Orin's Cortex-A78AE lacks MTE).
 - Pictures, stickers and APNG frames are still decoded in the UI, with libpng, libjpeg-turbo and libwebp. Moving decoding into the worker, or into a helper with its own seccomp filter and nothing else, would protect the UI best of all, and is the largest change left.
 
-Avernella doesn't use io_uring. The worker's I/O is a few sockets and small files, where `poll()` and plain reads already cost little, and many systems turn io_uring off (`kernel.io_uring_disabled`, container and Flatpak profiles). The sandbox refuses it, which removes that kernel interface from an attacker's reach.
+The worker's main loop runs on one io_uring ring, made before the filter. Requests in a ring bypass seccomp, so the ring is restricted before it is enabled (`IORING_REGISTER_RESTRICTIONS`): only `POLL_ADD`, `READ_FIXED` and `ASYNC_CANCEL`, each with `IOSQE_FIXED_FILE` set, on the descriptors the worker registered, and only `IORING_REGISTER_FILES_UPDATE` afterwards. A request such as `openat` or `connect` fails with `EACCES` inside the ring. `io_uring_setup` stays refused, so no library can make a ring of its own. Many systems turn io_uring off (`kernel.io_uring_disabled`, container and Flatpak profiles); the loop then uses `poll()`.
 
 ## Security boundaries in one place
 
