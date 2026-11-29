@@ -137,6 +137,15 @@ int line_camera_read(struct line_camera *camera,
 void line_camera_xrgb(const struct line_camera_frame *frame, guint32 *pixels);
 
 /*
+ * The reverse: native-endian XRGB8888 rows, stride bytes apart, to tightly
+ * packed limited-range BT.601 I420. Each chroma sample averages a 2 × 2
+ * block. The width and height must be even.
+ */
+void line_camera_xrgb_to_i420(const guint8 *pixels, gsize stride,
+			      unsigned int width, unsigned int height,
+			      guint8 *out);
+
+/*
  * Converts a decoded JPEG's full-range planes to tightly packed
  * limited-range I420. Each chroma sample covers sx × sy output chroma
  * pixels' worth of source columns and rows (1 or 2 each). The width and

@@ -3,8 +3,8 @@
  * The in-app video player on libmpv. mpv demuxes, decodes, plays the sound
  * and keeps the picture in step with it exactly as the mpv player does. Its
  * software renderer draws each frame as RGB into memory at the video's
- * display size within the presenters' 1920 x 1080 limit, and libswscale
- * turns that into the BT.601 I420 the call-video presenters take. mpv does
+ * display size within the presenters' 1920 x 1080 limit, turned into the
+ * BT.601 I420 the call-video presenters take (camera_pixels.c). mpv does
  * not turn phone clips (its software renderer asserts on some, as libmpv
  * 0.41 does): the file's rotation goes to the presenters, which turn the
  * picture on the GPU as they do for call video.
@@ -15,11 +15,10 @@
  * thread calls mpv while it holds p->lock.
  */
 #include "media_player.h"
+#include "camera.h"
 #include "media.h"
 #include <fcntl.h>
 #include <gio/gio.h>
-#include <libavutil/pixfmt.h>
-#include <libswscale/swscale.h>
 #include <math.h>
 #include <mpv/client.h>
 #include <mpv/render.h>
@@ -51,7 +50,6 @@ struct line_player {
 	GThread *events, *renderer;
 
 	/* Render thread only */
-	struct SwsContext *sws;
 	guint8 *rgb;
 	gsize rgb_size;
 
@@ -145,20 +143,13 @@ static void draw_frame(LinePlayer *p, unsigned int w, unsigned int h,
 
 	if (mpv_render_context_render(p->render, params) < 0)
 		return;
-	p->sws = sws_getCachedContext(p->sws, (int)w, (int)h, AV_PIX_FMT_BGR0,
-				      (int)w, (int)h, AV_PIX_FMT_YUV420P,
-				      SWS_BILINEAR, NULL, NULL, NULL);
+	/* "bgr0" is native-endian XRGB8888 on little-endian machines. */
 	gsize luma = (gsize)w * h, chroma = luma / 4;
-	guint8 *yuv = p->sws ? g_try_malloc(luma + 2 * chroma) : NULL;
+	guint8 *yuv = g_try_malloc(luma + 2 * chroma);
 
 	if (!yuv)
 		return;
-	const uint8_t *src[4] = { p->rgb };
-	const int src_stride[4] = { (int)stride };
-	uint8_t *dst[4] = { yuv, yuv + luma, yuv + luma + chroma };
-	const int dst_stride[4] = { (int)w, (int)w / 2, (int)w / 2 };
-
-	sws_scale(p->sws, src, src_stride, 0, (int)h, dst, dst_stride);
+	line_camera_xrgb_to_i420(p->rgb, stride, w, h, yuv);
 	g_mutex_lock(&p->lock);
 	g_clear_pointer(&p->shown.pixels, g_bytes_unref);
 	p->shown.pixels = g_bytes_new_take(yuv, luma + 2 * chroma);
@@ -497,7 +488,6 @@ void line_player_free(LinePlayer *p)
 		mpv_render_context_free(p->render);
 	if (p->mpv)
 		mpv_terminate_destroy(p->mpv);
-	sws_freeContext(p->sws);
 	free(p->rgb);
 	g_clear_pointer(&p->shown.pixels, g_bytes_unref);
 	if (p->fd >= 0)

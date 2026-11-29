@@ -173,3 +173,51 @@ void line_camera_jpeg_to_i420(const guint8 *const planes[3], unsigned int width,
 		out += (gsize)cw * ch;
 	}
 }
+
+static inline guint8 rgb_luma(guint32 p)
+{
+	unsigned int r = (p >> 16) & 0xff, g = (p >> 8) & 0xff, b = p & 0xff;
+
+	return (guint8)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+}
+
+void line_camera_xrgb_to_i420(const guint8 *pixels, gsize stride,
+			      unsigned int width, unsigned int height,
+			      guint8 *out)
+{
+	gsize luma = (gsize)width * height, half = width / 2;
+	guint8 *u = out + luma, *v = u + luma / 4;
+
+	for (unsigned int row = 0; row < height; row += 2) {
+		const guint32 *a = (const guint32 *)(pixels + row * stride);
+		const guint32 *b =
+			(const guint32 *)(pixels + (row + 1) * stride);
+		guint8 *y0 = out + (gsize)row * width, *y1 = y0 + width;
+		guint8 *uo = u + (gsize)(row / 2) * half;
+		guint8 *vo = v + (gsize)(row / 2) * half;
+
+		for (unsigned int x = 0; x < width; x++) {
+			y0[x] = rgb_luma(a[x]);
+			y1[x] = rgb_luma(b[x]);
+		}
+		for (unsigned int x = 0; x < half; x++) {
+			guint32 q[4] = { a[2 * x], a[2 * x + 1], b[2 * x],
+					 b[2 * x + 1] };
+			unsigned int r = 0, g = 0, bl = 0;
+
+			for (int i = 0; i < 4; i++) {
+				r += (q[i] >> 16) & 0xff;
+				g += (q[i] >> 8) & 0xff;
+				bl += q[i] & 0xff;
+			}
+			r = (r + 2) / 4;
+			g = (g + 2) / 4;
+			bl = (bl + 2) / 4;
+			/* +32896 is (128 << 8) + 128: offset and rounding. */
+			uo[x] = (guint8)((112 * bl + 32896 - 38 * r - 74 * g) >>
+					 8);
+			vo[x] = (guint8)((112 * r + 32896 - 94 * g - 18 * bl) >>
+					 8);
+		}
+	}
+}

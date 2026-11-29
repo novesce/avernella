@@ -4,6 +4,7 @@
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <math.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 /* Synthetic clips are made with the ffmpeg executable, as in the recording
@@ -286,6 +287,54 @@ static void keeps_phone_rotation(struct fixture *f, gconstpointer data)
 	line_player_free(p);
 }
 
+/* Solid colors come out as BT.601 limited-range I420, as libswscale does. */
+static void keeps_colors(struct fixture *f, gconstpointer data)
+{
+	static const struct {
+		const char *color;
+		guint8 y, u, v;
+	} cases[] = {
+		{ "red", 81, 90, 240 },	   { "lime", 145, 54, 34 },
+		{ "blue", 41, 240, 110 },  { "white", 235, 128, 128 },
+		{ "black", 16, 128, 128 },
+	};
+
+	(void)data;
+	for (gsize i = 0; i < G_N_ELEMENTS(cases); i++) {
+		g_autofree char *source = g_strdup_printf(
+			"color=c=%s:size=64x48:rate=5:duration=0.4",
+			cases[i].color);
+		g_autofree char *name =
+			g_strdup_printf("%s.mkv", cases[i].color);
+		const char *const args[] = { "-f",	 "lavfi",   "-i",
+					     source,	 "-c:v",    "ffv1",
+					     "-pix_fmt", "yuv444p", NULL };
+		g_autofree char *path = make_clip(f->dir, name, args);
+		struct line_player_picture pic;
+		LinePlayer *p;
+
+		if (!path) {
+			g_test_skip("ffmpeg is not installed");
+			return;
+		}
+		p = open_clip(path);
+		wait_for(p, has_picture);
+		g_assert_true(line_player_take_picture(p, 0, &pic));
+		const guint8 *px = g_bytes_get_data(pic.pixels, NULL);
+		gsize luma = (gsize)pic.width * pic.height;
+		gsize mid = (gsize)(pic.height / 2) * pic.width + pic.width / 2;
+		gsize half = (gsize)(pic.height / 4) * (pic.width / 2) +
+			     pic.width / 4;
+
+		g_assert_cmpint(abs(px[mid] - cases[i].y), <=, 3);
+		g_assert_cmpint(abs(px[luma + half] - cases[i].u), <=, 3);
+		g_assert_cmpint(abs(px[luma + luma / 4 + half] - cases[i].v),
+				<=, 3);
+		g_bytes_unref(pic.pixels);
+		line_player_free(p);
+	}
+}
+
 static void rejects_garbage(struct fixture *f, gconstpointer data)
 {
 	g_autofree char *path = g_build_filename(f->dir, "junk.mp4", NULL);
@@ -359,6 +408,8 @@ int main(int argc, char **argv)
 		   scales_large_video, teardown);
 	g_test_add("/player/keeps-phone-rotation", struct fixture, NULL, setup,
 		   keeps_phone_rotation, teardown);
+	g_test_add("/player/keeps-colors", struct fixture, NULL, setup,
+		   keeps_colors, teardown);
 	g_test_add("/player/rejects-garbage", struct fixture, NULL, setup,
 		   rejects_garbage, teardown);
 	g_test_add("/player/plays-late-sound", struct fixture, NULL, setup,
