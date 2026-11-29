@@ -7,6 +7,8 @@ static const char *const strings[][2] = {
 	{ "Unread messages (%d)", "未読メッセージ（%d件）" },
 	{ "Preparing the video…", "動画を準備しています…" },
 	{ "Converting the video… (%d%%)", "動画を変換しています…（%d%%）" },
+	{ "This video could not be prepared for LINE, so it goes as a file.",
+	  "この動画を LINE 用に準備できなかったため、ファイルとして送ります。" },
 	{ "Call", "通話" },
 	{ "Refresh QR", "QRを更新" },
 	{ "Refreshing…", "更新中…" },

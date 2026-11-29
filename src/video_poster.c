@@ -373,15 +373,276 @@ static gboolean convert(const char *ffmpeg, int fd, const char *encoder,
 	       run_with_progress(process, duration, cancel, progress, data);
 }
 
+/*
+ * Some recorders leave an empty track in an MP4, such as a sound track
+ * that never got any samples: no time scale, no sample description.
+ * FFmpeg refuses the whole file then. The repair copies the clip without
+ * such tracks: only the moov index is rebuilt; the media data is copied in
+ * the kernel (copy_file_range). When moov comes before the media data, the
+ * kept tracks' chunk offsets move by the bytes taken out.
+ */
+#define MP4_MOOV_LIMIT (32 * 1024 * 1024)
+
+static guint32 be32(const guint8 *p)
+{
+	return (guint32)p[0] << 24 | (guint32)p[1] << 16 | (guint32)p[2] << 8 |
+	       p[3];
+}
+
+static guint64 be64(const guint8 *p)
+{
+	return (guint64)be32(p) << 32 | be32(p + 4);
+}
+
+static void put32(guint8 *p, guint32 v)
+{
+	p[0] = v >> 24;
+	p[1] = v >> 16;
+	p[2] = v >> 8;
+	p[3] = v;
+}
+
+static void put64(guint8 *p, guint64 v)
+{
+	put32(p, v >> 32);
+	put32(p + 4, (guint32)v);
+}
+
+/* The box at data[at] within len: its size, header and type. */
+static gboolean box_at(const guint8 *data, gsize len, gsize at, gsize *size,
+		       gsize *header)
+{
+	if (at + 8 > len)
+		return FALSE;
+	guint64 n = be32(data + at);
+
+	*header = 8;
+	if (n == 1) {
+		if (at + 16 > len)
+			return FALSE;
+		n = be64(data + at + 8);
+		*header = 16;
+	} else if (!n) {
+		n = len - at;
+	}
+	if (n < *header || n > len - at)
+		return FALSE;
+	*size = (gsize)n;
+	return TRUE;
+}
+
+/* The body of the first child box of that type, or NULL. */
+static guint8 *child(guint8 *data, gsize len, const char *type, gsize *body)
+{
+	gsize size, header;
+
+	for (gsize at = 0; box_at(data, len, at, &size, &header); at += size)
+		if (!memcmp(data + at + 4, type, 4)) {
+			*body = size - header;
+			return data + at + header;
+		}
+	return NULL;
+}
+
+/* A track nothing can play: no time scale, no samples, no description. */
+static gboolean track_empty(guint8 *trak, gsize len)
+{
+	gsize n, m;
+	guint8 *mdia = child(trak, len, "mdia", &n);
+	guint8 *mdhd = mdia ? child(mdia, n, "mdhd", &m) : NULL;
+
+	if (!mdhd || m < 24)
+		return TRUE;
+	if (!be32(mdhd + (mdhd[0] == 1 ? 20 : 12)))
+		return TRUE;
+	guint8 *minf = child(mdia, n, "minf", &n);
+	guint8 *stbl = minf ? child(minf, n, "stbl", &n) : NULL;
+	guint8 *stsd = stbl ? child(stbl, n, "stsd", &m) : NULL;
+
+	if (!stsd || m < 8 || !be32(stsd + 4))
+		return TRUE;
+	guint8 *stsz = child(stbl, n, "stsz", &m);
+
+	return !stsz || m < 12 || !be32(stsz + 8);
+}
+
+/* Moves every chunk offset of a kept track back by shift bytes. */
+static gboolean shift_chunks(guint8 *trak, gsize len, guint64 shift)
+{
+	gsize n, m;
+	guint8 *mdia = child(trak, len, "mdia", &n);
+	guint8 *minf = mdia ? child(mdia, n, "minf", &n) : NULL;
+	guint8 *stbl = minf ? child(minf, n, "stbl", &n) : NULL;
+	guint8 *table = stbl ? child(stbl, n, "stco", &m) : NULL;
+	gboolean wide = FALSE;
+
+	if (!table && stbl) {
+		table = child(stbl, n, "co64", &m);
+		wide = TRUE;
+	}
+	if (!table || m < 8)
+		return FALSE;
+	guint32 count = be32(table + 4);
+
+	if (count > (m - 8) / (wide ? 8 : 4))
+		return FALSE;
+	for (guint32 i = 0; i < count; i++) {
+		guint8 *p = table + 8 + (gsize)i * (wide ? 8 : 4);
+		guint64 at = wide ? be64(p) : be32(p);
+
+		if (at < shift)
+			return FALSE;
+		if (wide)
+			put64(p, at - shift);
+		else
+			put32(p, (guint32)(at - shift));
+	}
+	return TRUE;
+}
+
+static gboolean copy_range(int in, guint64 from, int out, guint64 length)
+{
+	loff_t src = (loff_t)from;
+
+	while (length) {
+		ssize_t n = copy_file_range(in, &src, out, NULL,
+					    MIN(length, (guint64)1 << 30), 0);
+
+		if (n <= 0) {
+			/* Across file systems, or a kernel without it. */
+			char buffer[65536];
+			ssize_t r = pread(in, buffer,
+					  MIN(length, sizeof(buffer)), src);
+
+			if (r <= 0 || write(out, buffer, (size_t)r) != r)
+				return FALSE;
+			n = r;
+			src += r;
+		}
+		length -= (guint64)n;
+	}
+	return TRUE;
+}
+
+/* Rebuilds moov without empty tracks; NULL when there is none to drop. */
+static GByteArray *rebuild_moov(guint8 *moov, gsize body, gboolean before,
+				guint64 *removed)
+{
+	GByteArray *out = g_byte_array_new();
+	gsize size, header;
+	guint8 head[8] = { 0 };
+
+	*removed = 0;
+	g_byte_array_append(out, head, sizeof(head));
+	for (gsize at = 0; box_at(moov, body, at, &size, &header); at += size) {
+		if (!memcmp(moov + at + 4, "trak", 4) &&
+		    track_empty(moov + at + header, size - header)) {
+			*removed += size;
+			continue;
+		}
+		g_byte_array_append(out, moov + at, size);
+	}
+	if (!*removed || out->len <= 8) {
+		g_byte_array_unref(out);
+		return NULL;
+	}
+	put32(out->data, out->len);
+	memcpy(out->data + 4, "moov", 4);
+	if (before)
+		for (gsize at = 8;
+		     box_at(out->data, out->len, at, &size, &header);
+		     at += size)
+			if (!memcmp(out->data + at + 4, "trak", 4) &&
+			    !shift_chunks(out->data + at + header,
+					  size - header, *removed)) {
+				g_byte_array_unref(out);
+				return NULL;
+			}
+	return out;
+}
+
+/* A copy of the MP4 on fd without its empty tracks in dir, or NULL. */
+static char *repair_mp4(int fd, const char *dir)
+{
+	struct stat st;
+	guint64 moov_at = 0, moov_size = 0, mdat_at = 0;
+	gboolean seen_mdat = FALSE;
+
+	if (fstat(fd, &st) || st.st_size < 16)
+		return NULL;
+	for (guint64 at = 0; at + 8 <= (guint64)st.st_size;) {
+		guint8 h[16];
+		guint64 size;
+
+		if (pread(fd, h, 16, (off_t)at) < 8)
+			return NULL;
+		size = be32(h);
+		if (size == 1)
+			size = be64(h + 8);
+		else if (!size)
+			size = st.st_size - at;
+		if (size < 8 || size > (guint64)st.st_size - at)
+			return NULL;
+		if (!memcmp(h + 4, "moov", 4) && !moov_size) {
+			moov_at = at;
+			moov_size = size;
+		} else if (!memcmp(h + 4, "mdat", 4) && !seen_mdat) {
+			mdat_at = at;
+			seen_mdat = TRUE;
+		}
+		at += size;
+	}
+	if (!moov_size || moov_size > MP4_MOOV_LIMIT || !seen_mdat)
+		return NULL;
+	g_autofree guint8 *moov = g_malloc(moov_size);
+	guint64 removed = 0;
+
+	if (pread(fd, moov, moov_size, (off_t)moov_at) != (ssize_t)moov_size ||
+	    be32(moov) != moov_size)
+		return NULL;
+	g_autoptr(GByteArray) rebuilt = rebuild_moov(
+		moov + 8, moov_size - 8, moov_at < mdat_at, &removed);
+
+	if (!rebuilt)
+		return NULL;
+	char *path = g_build_filename(dir, "repaired-XXXXXX.mp4", NULL);
+	int out = g_mkstemp_full(path, O_RDWR | O_CLOEXEC, 0600);
+	gboolean ok = out >= 0 && copy_range(fd, 0, out, moov_at) &&
+		      write(out, rebuilt->data, rebuilt->len) ==
+			      (ssize_t)rebuilt->len &&
+		      copy_range(fd, moov_at + moov_size, out,
+				 st.st_size - moov_at - moov_size);
+
+	if (out >= 0)
+		close(out);
+	if (!ok) {
+		g_unlink(path);
+		g_free(path);
+		return NULL;
+	}
+	return path;
+}
+
+static gboolean prepare_from(int fd, const char *ffmpeg, const char *dir,
+			     const struct clip_facts *f, gboolean ready,
+			     GCancellable *cancel, LineVideoProgress progress,
+			     gpointer data, char **converted, GError **error);
+
+char *line_video_repair(int fd, const char *dir)
+{
+	return repair_mp4(fd, dir);
+}
+
 gboolean line_video_prepare(int fd, const char *name, const char *dir,
 			    GCancellable *cancel, LineVideoProgress progress,
 			    gpointer data, char **converted, GError **error)
 {
-	static const char *const encoders[] = { "libx264", "h264_nvenc",
-						"libopenh264" };
 	g_autofree char *ffmpeg = g_find_program_in_path("ffmpeg");
 	g_autofree char *lower = g_ascii_strdown(name ? name : "", -1);
 	struct clip_facts facts;
+
+	g_autofree char *repaired = NULL;
+	int source = fd;
 
 	*converted = NULL;
 	if (!ffmpeg) {
@@ -389,13 +650,48 @@ gboolean line_video_prepare(int fd, const char *name, const char *dir,
 				    "FFmpeg is not installed.");
 		return FALSE;
 	}
-	if (!probe_clip(fd, &facts, cancel, error))
-		return FALSE;
+	if (!probe_clip(fd, &facts, cancel, error)) {
+		repaired = repair_mp4(fd, dir);
+		source = repaired ? open(repaired, O_RDONLY | O_CLOEXEC) : -1;
+		if (source >= 0)
+			g_clear_error(error);
+		if (source < 0 || !probe_clip(source, &facts, cancel, error)) {
+			if (source >= 0)
+				close(source);
+			if (repaired)
+				g_unlink(repaired);
+			return FALSE;
+		}
+	}
 	gboolean ready = h264_ready(&facts);
 
-	if (ready && (g_str_has_suffix(lower, ".mp4") ||
-		      g_str_has_suffix(lower, ".m4v")))
+	if (ready && (repaired || g_str_has_suffix(lower, ".mp4") ||
+		      g_str_has_suffix(lower, ".m4v"))) {
+		/* The repaired copy is what goes. */
+		if (repaired)
+			close(source);
+		*converted = g_steal_pointer(&repaired);
 		return TRUE;
+	}
+	gboolean done = prepare_from(source, ffmpeg, dir, &facts, ready, cancel,
+				     progress, data, converted, error);
+
+	if (repaired) {
+		close(source);
+		g_unlink(repaired);
+	}
+	return done;
+}
+
+/* Copies or converts the clip on fd into a new MP4 in dir. */
+static gboolean prepare_from(int fd, const char *ffmpeg, const char *dir,
+			     const struct clip_facts *f, gboolean ready,
+			     GCancellable *cancel, LineVideoProgress progress,
+			     gpointer data, char **converted, GError **error)
+{
+	static const char *const encoders[] = { "libx264", "h264_nvenc",
+						"libopenh264" };
+	struct clip_facts facts = *f;
 	g_autofree char *out = g_build_filename(dir, "video-XXXXXX.mp4", NULL);
 	int made = g_mkstemp_full(out, O_RDWR | O_CLOEXEC, 0600);
 

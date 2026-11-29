@@ -4831,6 +4831,22 @@ static void play_review(void)
 {
 	int fd = open_regular(m.path, LINE_MEDIA_LIMIT);
 
+	/*
+	 * A recording with an empty track plays from a repaired copy. It is
+	 * unlinked at once: the open descriptor keeps it readable.
+	 */
+	if (fd >= 0 && !strcmp(natural_type(m.path), "video")) {
+		g_autofree char *dir = line_paste_dir(NULL);
+		g_autofree char *copy = dir ? line_video_repair(fd, dir) : NULL;
+		int fixed = copy ? open(copy, O_RDONLY | O_CLOEXEC) : -1;
+
+		if (copy)
+			g_unlink(copy);
+		if (fixed >= 0) {
+			close(fd);
+			fd = fixed;
+		}
+	}
 	if (fd < 0)
 		set(&m.note, _("Choose a readable clip up to 64 MiB."));
 	else
@@ -6328,10 +6344,14 @@ gboolean ui_media_event(SDL_Event *e)
 			g_thread_join(m.poster_thread);
 		m.poster_thread = NULL;
 		/* A clip FFmpeg could not prepare goes as a file. */
-		if (current)
+		if (current) {
+			if (!out->as_video)
+				ui_status(_(
+					"This video could not be prepared for LINE, so it goes as a file."));
 			send_preview(out->poster,
 				     g_steal_pointer(&out->converted),
 				     out->as_video);
+		}
 		free_poster_event(out);
 		return TRUE;
 	}

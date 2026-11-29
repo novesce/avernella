@@ -223,6 +223,197 @@ static void prepare_case(gconstpointer data)
 	g_unlink(path);
 }
 
+static void put_be32(guint8 *p, guint32 v)
+{
+	p[0] = v >> 24;
+	p[1] = v >> 16;
+	p[2] = v >> 8;
+	p[3] = v;
+}
+
+static guint32 get_be32(const guint8 *p)
+{
+	return (guint32)p[0] << 24 | (guint32)p[1] << 16 | (guint32)p[2] << 8 |
+	       p[3];
+}
+
+static void add_box(GByteArray *to, const char *type, GByteArray *body)
+{
+	guint8 head[8];
+
+	put_be32(head, 8 + body->len);
+	memcpy(head + 4, type, 4);
+	g_byte_array_append(to, head, 8);
+	g_byte_array_append(to, body->data, body->len);
+	g_byte_array_unref(body);
+}
+
+static GByteArray *zeros(gsize n)
+{
+	GByteArray *b = g_byte_array_sized_new(n);
+
+	g_byte_array_set_size(b, n);
+	memset(b->data, 0, n);
+	return b;
+}
+
+/*
+ * The track a camera app left in a real recording: a time scale of 0, no
+ * handler and no samples. FFmpeg refuses a file that has one.
+ */
+static GByteArray *empty_track(void)
+{
+	GByteArray *stbl = g_byte_array_new(), *minf = g_byte_array_new();
+	GByteArray *mdia = g_byte_array_new(), *trak = g_byte_array_new();
+	const char *const tables[] = { "stsd", "stts", "stsc", "stco" };
+
+	for (gsize i = 0; i < G_N_ELEMENTS(tables); i++)
+		add_box(stbl, tables[i], zeros(8));
+	add_box(stbl, "stsz", zeros(12));
+	add_box(minf, "stbl", stbl);
+	add_box(mdia, "mdhd", zeros(24));
+	add_box(mdia, "hdlr", zeros(25));
+	add_box(mdia, "minf", minf);
+	add_box(trak, "tkhd", zeros(84));
+	add_box(trak, "mdia", mdia);
+	GByteArray *out = g_byte_array_new();
+
+	add_box(out, "trak", trak);
+	return out;
+}
+
+/* Adds amount to every 32-bit chunk offset in the file's moov. */
+static void move_chunks(guint8 *moov, gsize len, guint32 amount)
+{
+	for (gsize at = 8; at + 16 <= len; at++) {
+		if (memcmp(moov + at + 4, "stco", 4))
+			continue;
+		guint32 count = get_be32(moov + at + 12);
+
+		for (guint32 i = 0; i < count; i++) {
+			guint8 *p = moov + at + 16 + 4 * i;
+
+			put_be32(p, get_be32(p) + amount);
+		}
+	}
+}
+
+/* A recording with an empty track in its moov, at the end or first. */
+static char *broken_recording(gboolean moov_first)
+{
+	g_autofree char *ffmpeg = g_find_program_in_path("ffmpeg");
+	g_autofree char *clean = g_build_filename(dir, "clean.mp4", NULL);
+	char *path = g_build_filename(
+		dir, moov_first ? "broken-first.mp4" : "broken-last.mp4", NULL);
+	g_autofree guint8 *data = NULL;
+	gsize size = 0;
+
+	if (!ffmpeg) {
+		g_free(path);
+		return NULL;
+	}
+	const char *const argv[] = { ffmpeg, "-nostdin", "-loglevel", "error",
+				     "-y", "-f", "lavfi", "-i",
+				     "testsrc=size=640x480:rate=30", "-t", "2",
+				     "-c:v", "libx264", "-pix_fmt", "yuv420p",
+				     /* FFmpeg writes moov last unless asked. */
+				     moov_first ? "-movflags" : clean,
+				     moov_first ? "+faststart" : NULL, clean,
+				     NULL };
+	g_autoptr(GSubprocess) p = g_subprocess_newv(
+		argv, G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
+
+	if (!p || !g_subprocess_wait_check(p, NULL, NULL) ||
+	    !g_file_get_contents(clean, (char **)&data, &size, NULL)) {
+		g_free(path);
+		return NULL;
+	}
+	g_unlink(clean);
+	/* Find moov at the top level and grow it by the empty track. */
+	gsize at = 0;
+
+	while (at + 8 <= size && memcmp(data + at + 4, "moov", 4))
+		at += get_be32(data + at);
+	g_assert_cmpuint(at + 8, <=, size);
+	g_autoptr(GByteArray) track = empty_track();
+	guint32 moov = get_be32(data + at);
+	GByteArray *out = g_byte_array_new();
+
+	g_byte_array_append(out, data, at + moov);
+	put_be32(out->data + at, moov + track->len);
+	if (moov_first)
+		move_chunks(out->data + at, moov, track->len);
+	g_byte_array_append(out, track->data, track->len);
+	g_byte_array_append(out, data + at + moov, size - at - moov);
+	g_assert_true(
+		g_file_set_contents(path, (char *)out->data, out->len, NULL));
+	g_byte_array_unref(out);
+	return path;
+}
+
+/* Whether FFmpeg decodes every frame of the file without an error. */
+static gboolean decodes(const char *path)
+{
+	g_autofree char *ffmpeg = g_find_program_in_path("ffmpeg");
+	const char *const argv[] = { ffmpeg,	"-nostdin", "-v", "error",
+				     "-xerror", "-i",	    path, "-f",
+				     "null",	"-",	    NULL };
+	g_autoptr(GSubprocess) p = g_subprocess_newv(
+		argv, G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
+
+	return p && g_subprocess_wait_check(p, NULL, NULL);
+}
+
+static void repair_case(gconstpointer data)
+{
+	g_autoptr(GError) error = NULL;
+	gboolean first = GPOINTER_TO_INT(data);
+	g_autofree char *path = broken_recording(first);
+	g_autofree char *repaired = NULL;
+	g_autofree char *converted = NULL;
+
+	if (!path) {
+		g_test_skip("FFmpeg cannot make this test clip here");
+		return;
+	}
+	/* As in the real recording, FFmpeg refuses the whole file. */
+	g_assert_false(decodes(path));
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+	repaired = line_video_repair(fd, dir);
+	g_assert_nonnull(repaired);
+	g_assert_true(decodes(repaired));
+	g_autofree char *video = probe(repaired, "v:0", "codec_name");
+
+	g_assert_cmpstr(video, ==, "h264");
+	g_unlink(repaired);
+	/* Sending it repairs it the same way. */
+	g_assert_true(line_video_prepare(fd, "recording.mp4", dir, NULL, NULL,
+					 NULL, &converted, &error));
+	g_assert_no_error(error);
+	g_assert_nonnull(converted);
+	g_assert_true(decodes(converted));
+	g_unlink(converted);
+	close(fd);
+	g_unlink(path);
+}
+
+static void repair_needless(void)
+{
+	g_autofree char *path =
+		clip_as("fine.mp4", "640x480", "libx264", "aac");
+
+	if (!path) {
+		g_test_skip("FFmpeg cannot make this test clip here");
+		return;
+	}
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+	g_assert_null(line_video_repair(fd, dir));
+	close(fd);
+	g_unlink(path);
+}
+
 static void prepare_broken(void)
 {
 	g_autoptr(GError) error = NULL;
@@ -269,6 +460,11 @@ int main(int argc, char **argv)
 		g_test_add_data_func(name, &cases[i], prepare_case);
 	}
 	g_test_add_func("/video-poster/prepare/broken", prepare_broken);
+	g_test_add_data_func("/video-poster/repair/moov-last",
+			     GINT_TO_POINTER(FALSE), repair_case);
+	g_test_add_data_func("/video-poster/repair/moov-first",
+			     GINT_TO_POINTER(TRUE), repair_case);
+	g_test_add_func("/video-poster/repair/needless", repair_needless);
 	status = g_test_run();
 	g_rmdir(dir);
 	g_free(dir);

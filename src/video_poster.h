@@ -25,4 +25,11 @@ gboolean line_video_prepare(int fd, const char *name, const char *dir,
 			    GCancellable *cancel, LineVideoProgress progress,
 			    gpointer data, char **converted, GError **error);
 
+/*
+ * A copy of the MP4 on fd in dir without the empty tracks some recorders
+ * leave, which make FFmpeg and libmpv refuse the whole clip; NULL when it
+ * has none. Only the index is rebuilt. The caller deletes the copy.
+ */
+char *line_video_repair(int fd, const char *dir);
+
 #endif
