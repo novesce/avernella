@@ -34,6 +34,7 @@ J *line_forward_sticker(Line *s, const char *chat, J *message, GError **error);
 J *line_forward_location(Line *s, const char *chat, J *message, GError **error);
 J *line_forward_contact(Line *s, const char *chat, J *message, GError **error);
 char *line_message_preview(Line *s, J *message, GError **error);
+char *line_call_record_summary(J *meta, gboolean own);
 
 /* Encoded metadata and chunks are borrowed. Increments seq exactly once. */
 J *line_send_sealed(Line *s, const char *chat, int type, J *meta, J *chunks,

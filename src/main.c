@@ -4717,7 +4717,13 @@ static gboolean message_operation(struct line_worker *w, J *op,
 	json_object_object_add(event, "chat", json_object_new_string(chat));
 	json_object_object_add(event, "id", json_object_new_string(id));
 	const char *preview = strfield(msg, "10");
+	g_autofree char *call_preview = NULL;
 
+	if ((!preview || !*preview) &&
+	    json_object_get_int(field(msg, "15")) == 6) {
+		call_preview = line_call_record_summary(field(msg, "18"), mine);
+		preview = call_preview;
+	}
 	if (preview && *preview)
 		json_object_object_add(event, "preview",
 				       json_object_new_string(preview));

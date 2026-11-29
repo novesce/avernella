@@ -1086,6 +1086,13 @@ static char *call_record(J *meta, gboolean own, gboolean *notice,
 	return g_strdup(fallback ? fallback : kind);
 }
 
+char *line_call_record_summary(J *meta, gboolean own)
+{
+	gboolean notice = FALSE;
+
+	return call_record(meta, own, &notice, NULL);
+}
+
 static J *emoji_ranges(const char *text, J *resources, gboolean sending,
 		       J *ownership)
 {

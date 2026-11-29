@@ -3725,16 +3725,18 @@ static gboolean group_release_reply(struct voice_call *c, Slice plain,
 	       pb_number(message.data, 2, 0) == 0;
 }
 
-static void release_group(struct voice_call *c, guint media)
+static void release_session(struct voice_call *c, guint rel_code,
+			    const char *releaser, guint media, gboolean group)
 {
 	Pb release = { 0 }, plain = { 0 };
 	struct pollfd ready = { .fd = c->fd, .events = POLLIN };
 
-	pb_uint(&release, 1, 1);
-	pb_text(&release, 3, "participant");
+	pb_uint(&release, 1, rel_code);
+	pb_text(&release, 3, releaser);
 	pb_uint(&release, 4, media);
 	pb_uint(&release, 6, 0);
-	pb_uint(&release, 51, 0);
+	if (group)
+		pb_uint(&release, 51, 0);
 	if (!call_envelope(&plain, &c->info, 3, 7, 0x2145, &release,
 			   (Slice){ 0 }))
 		return;
@@ -3782,7 +3784,7 @@ static void release_group(struct voice_call *c, guint media)
 		}
 	}
 	if (c->stats.next)
-		g_printerr("group-stats leave confirmed=%d attempts=%u\n",
+		g_printerr("call-stats leave confirmed=%d attempts=%u\n",
 			   confirmed, attempts);
 }
 
@@ -3800,23 +3802,33 @@ static gpointer voice_thread(gpointer data)
 		report_group_share(c);
 	if (c->video_trace.enabled && c->video)
 		report_video(c);
-	gboolean group_leave = c->group && c->invited && !c->remote_end;
-	guint group_media = 0;
+	gboolean need_release = c->invited && !c->remote_end;
+	guint rel_media = 0;
+	guint rel_code = 1; /* NORMAL */
+	const char *releaser = "participant";
 
-	if (group_leave) {
-		group_media = (c->audio ? 1 : 0) | (c->video ? 2 : 0) |
-			      (c->data ? 4 : 0);
+	if (need_release) {
+		rel_media = (c->audio ? 1 : 0) | (c->video ? 2 : 0) |
+			    (c->data ? 4 : 0);
+		if (!rel_media)
+			rel_media = c->info.video ? 3 : 1;
+		if (!c->group) {
+			/*
+			 * Cassini cc_rel_req rel_code values (from Android
+			 * libandromeda.so): 1=NORMAL, 2=CANCEL, 3=DECLINE.
+			 */
+			if (c->incoming && c->decline)
+				rel_code = 3;
+			else if (!c->incoming && !c->audio)
+				rel_code = 2;
+			else
+				rel_code = 1;
+			releaser = c->incoming ? "responder" : "initiator";
+		}
 		g_clear_pointer(&c->audio, line_audio_close);
 		g_clear_pointer(&c->camera, line_camera_close);
 		g_clear_pointer(&c->video, call_video_close);
 		g_clear_pointer(&c->data, call_pdtp_close);
-	} else if (c->invited && !c->remote_end) {
-		Pb rel = { 0 };
-
-		pb_uint(&rel, 1, c->incoming ? 1 : 2);
-		pb_text(&rel, 3, c->incoming ? "responder" : "initiator");
-		pb_uint(&rel, 4, 1);
-		send_control(c, 3, 7, 0x2145, &rel, (Slice){ 0 });
 	}
 	const char *reason =
 		!ok && !g_atomic_int_get(&task->done) ?
@@ -3824,14 +3836,14 @@ static gpointer voice_thread(gpointer data)
 			NULL;
 	g_autofree char *chat = g_strdup(c->info.target);
 
-	if (!group_leave)
+	if (!need_release)
 		free_call(c);
 	if (reason)
 		line_event("call_error", "message", reason);
 	g_atomic_int_set(&task->done, 1);
 	call_state(chat, "ended", reason, task->video);
-	if (group_leave) {
-		release_group(c, group_media);
+	if (need_release) {
+		release_session(c, rel_code, releaser, rel_media, c->group);
 		free_call(c);
 	}
 	return NULL;

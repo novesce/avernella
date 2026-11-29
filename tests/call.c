@@ -3229,7 +3229,13 @@ static void incoming(gconstpointer mode)
 	cc = pb_data(PB_SLICE(answer), 3);
 	if (decline) {
 		g_assert_cmpuint(pb_number(hdr, 2, 0), ==, 0x2145);
+		Slice rel_body = pb_data(pb_data(cc, 2), 7);
+		g_assert_cmpuint(pb_number(rel_body, 1, 0), ==, 3);
 		g_assert_false(audio_active);
+		Pb rel_rsp = { 0 };
+		pb_uint(&rel_rsp, 1, 0);
+		pb_uint(&rel_rsp, 2, 0);
+		echo_response(&r, hdr, 8, 0x2245, &rel_rsp, FALSE);
 	} else {
 		g_assert_cmpuint(pb_number(hdr, 2, 0), ==, 0x2144);
 		g_assert_true(pb_data(pb_data(cc, 2), 5).p != NULL);
