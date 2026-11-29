@@ -4794,8 +4794,15 @@ static const char *natural_type(const char *path)
 {
 	g_autofree char *lower = g_ascii_strdown(path ? path : "", -1);
 
-	if (g_str_has_suffix(lower, ".mp4"))
-		return "video";
+	static const char *const videos[] = {
+		".mp4",	 ".m4v", ".mov", ".mkv",  ".webm", ".avi", ".wmv",
+		".flv",	 ".3gp", ".3g2", ".mpg",  ".mpeg", ".ts",  ".mts",
+		".m2ts", ".ogv", ".vob", ".divx", ".asf",  ".f4v",
+	};
+
+	for (gsize i = 0; i < G_N_ELEMENTS(videos); i++)
+		if (g_str_has_suffix(lower, videos[i]))
+			return "video";
 	if (g_str_has_suffix(lower, ".m4a") ||
 	    g_str_has_suffix(lower, ".mp3") ||
 	    g_str_has_suffix(lower, ".wav") || g_str_has_suffix(lower, ".ogg"))
@@ -4849,16 +4856,29 @@ static void record_now(void)
 	set(&m.note, _("The camera and microphone are recording."));
 }
 
-/* Sends the previewed file; poster is the JPEG of a video message. */
-static void send_preview(GBytes *poster)
+/*
+ * Sends the previewed file. poster is the JPEG of a video message, and
+ * converted (taken) the MP4 made from the clip, deleted once sent; a video
+ * that could not be prepared goes as a file.
+ */
+static void send_preview(GBytes *poster, char *converted, gboolean as_video)
 {
 	Json *p = args(m.chat, NULL);
+	const char *type = attachment_type(m.path);
 
-	json_object_object_add(p, "path", json_object_new_string(m.path));
+	if (!strcmp(type, "video") && !as_video)
+		type = "file";
+	json_object_object_add(p, "path",
+			       json_object_new_string(converted ? converted :
+								  m.path));
 	if (!m.photo)
-		json_object_object_add(
-			p, "type",
-			json_object_new_string(attachment_type(m.path)));
+		json_object_object_add(p, "type", json_object_new_string(type));
+	if (converted) {
+		if (!m.paste_sent)
+			m.paste_sent = g_hash_table_new_full(
+				g_str_hash, g_str_equal, unlink_path, NULL);
+		g_hash_table_add(m.paste_sent, converted);
+	}
 	if (poster) {
 		g_autofree char *encoded =
 			g_base64_encode(g_bytes_get_data(poster, NULL),
@@ -4888,36 +4908,78 @@ static void send_preview(GBytes *poster)
 
 struct poster_event {
 	GBytes *poster;
+	char *converted;
 	guint serial;
+	int percent;
+	gboolean progress, as_video;
 };
 
 struct poster_job {
 	int fd;
 	guint serial;
 	GCancellable *cancel;
+	char *name;
 };
 
 static void free_poster_event(struct poster_event *event)
 {
-	if (event)
-		g_clear_pointer(&event->poster, g_bytes_unref);
+	if (!event)
+		return;
+	g_clear_pointer(&event->poster, g_bytes_unref);
+	if (event->converted)
+		g_unlink(event->converted);
+	g_free(event->converted);
 	g_free(event);
 }
 
-static gpointer make_poster(gpointer data)
+static void push_poster_event(struct poster_event *out)
 {
-	struct poster_job *job = data;
-	struct poster_event *out = g_new0(struct poster_event, 1);
 	SDL_Event e = { 0 };
 
-	out->serial = job->serial;
-	out->poster = line_video_poster(job->fd, job->cancel, NULL);
-	g_object_unref(job->cancel);
-	g_free(job);
 	e.type = m.poster_event;
 	e.user.data1 = out;
 	if (SDL_PushEvent(&e) != 1)
 		free_poster_event(out);
+}
+
+static void poster_progress(int percent, gpointer data)
+{
+	const struct poster_job *job = data;
+	struct poster_event *out = g_new0(struct poster_event, 1);
+
+	out->serial = job->serial;
+	out->progress = TRUE;
+	out->percent = percent;
+	push_poster_event(out);
+}
+
+/*
+ * Converts the clip when LINE's apps would not play it as it is, then
+ * makes the poster frame from what will be sent.
+ */
+static gpointer make_poster(gpointer data)
+{
+	struct poster_job *job = data;
+	struct poster_event *out = g_new0(struct poster_event, 1);
+	g_autofree char *staging = line_paste_dir(NULL);
+
+	out->serial = job->serial;
+	if (staging &&
+	    line_video_prepare(job->fd, job->name, staging, job->cancel,
+			       poster_progress, job, &out->converted, NULL)) {
+		int fd = out->converted ?
+				 open(out->converted, O_RDONLY | O_CLOEXEC) :
+				 dup(job->fd);
+
+		if (fd >= 0)
+			out->poster = line_video_poster(fd, job->cancel, NULL);
+		out->as_video = out->poster != NULL;
+	}
+	close(job->fd);
+	g_object_unref(job->cancel);
+	g_free(job->name);
+	g_free(job);
+	push_poster_event(out);
 	return NULL;
 }
 
@@ -4937,13 +4999,14 @@ static gboolean start_poster(void)
 	g_clear_object(&m.poster_cancel);
 	m.poster_cancel = g_cancellable_new();
 	job = g_new(struct poster_job, 1);
-	*job = (struct poster_job){ fd, m.serial,
-				    g_object_ref(m.poster_cancel) };
+	*job = (struct poster_job){ fd, m.serial, g_object_ref(m.poster_cancel),
+				    g_path_get_basename(m.path) };
 	m.poster_thread = line_thread_new("line-poster", make_poster, job,
 					  LINE_STACK_DBUS, NULL);
 	if (!m.poster_thread) {
 		close(fd);
 		g_object_unref(job->cancel);
+		g_free(job->name);
 		g_free(job);
 		return FALSE;
 	}
@@ -4968,7 +5031,7 @@ static void primary(void)
 		if (!m.photo && !strcmp(attachment_type(m.path), "video") &&
 		    start_poster())
 			return;
-		send_preview(NULL);
+		send_preview(NULL, NULL, FALSE);
 		break;
 	case CAMERA:
 		record_now();
@@ -6246,13 +6309,29 @@ gboolean ui_media_event(SDL_Event *e)
 	}
 	if (m.poster_event && e->type == m.poster_event) {
 		struct poster_event *out = e->user.data1;
+		gboolean current = out->serial == m.serial &&
+				   m.mode == PREVIEW && m.working;
 
+		if (out->progress) {
+			if (current) {
+				g_autofree char *note = g_strdup_printf(
+					_("Converting the video… (%d%%)"),
+					out->percent);
+
+				set(&m.note, note);
+				ui.dirty = TRUE;
+			}
+			free_poster_event(out);
+			return TRUE;
+		}
 		if (m.poster_thread)
 			g_thread_join(m.poster_thread);
 		m.poster_thread = NULL;
-		/* Without a poster the worker sends the video as a file. */
-		if (out->serial == m.serial && m.mode == PREVIEW && m.working)
-			send_preview(out->poster);
+		/* A clip FFmpeg could not prepare goes as a file. */
+		if (current)
+			send_preview(out->poster,
+				     g_steal_pointer(&out->converted),
+				     out->as_video);
 		free_poster_event(out);
 		return TRUE;
 	}

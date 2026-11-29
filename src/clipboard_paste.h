@@ -19,6 +19,12 @@ const char *line_paste_image_type(const char *const *mimes, gsize count,
 char *line_paste_file(const char *uri_list, gsize length);
 
 /*
+ * The private 0700 staging directory under XDG_RUNTIME_DIR (or the
+ * temporary directory), created if needed; caller frees.
+ */
+char *line_paste_dir(GError **error);
+
+/*
  * Writes clipboard picture bytes to a new 0600 file in a private 0700
  * directory under XDG_RUNTIME_DIR (or the temporary directory). The bytes
  * must begin like the named type. Returns the path; caller unlinks it.

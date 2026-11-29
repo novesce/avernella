@@ -6,6 +6,7 @@ static const char *const strings[][2] = {
 	{ "Unread messages below (%d)", "Mensagens não lidas abaixo (%d)" },
 	{ "Unread messages (%d)", "Mensagens não lidas (%d)" },
 	{ "Preparing the video…", "Preparando o vídeo…" },
+	{ "Converting the video… (%d%%)", "Convertendo o vídeo… (%d%%)" },
 	{ "Call", "Ligar" },
 	{ "Refresh QR", "Atualizar QR" },
 	{ "Refreshing…", "Atualizando…" },

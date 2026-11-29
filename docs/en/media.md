@@ -40,7 +40,7 @@ Video posters share the video's MAC key. A poster whose ciphertext is a multiple
 
 `send_attachment_bytes()` does these steps, in this order:
 
-0. **Choose the route.** Only an MP4 whose video is H.264 (`avc1`, `avc3`) with AAC sound or none, with a duration and a JPEG poster, goes as a video message (content type 2). `h264_video_info()` reads the codecs from each track's sample description. Any other clip (HEVC, AV1, VP9, MPEG-4 Part 2, Opus sound, QuickTime and Matroska containers) or a video without a poster goes as a file (content type 14) under its own name, which every client can save and open. The poster comes from the UI: when **Send** is pressed on an MP4, [`video_poster.c`](../../src/video_poster.c) runs FFmpeg on a `line-poster` thread. FFmpeg reads the clip from a passed descriptor, picks a representative frame from the first second or so and writes a JPEG at most 640 pixels wide, which travels base64 in the request's `poster`. Without FFmpeg the clip goes as a file.
+0. **Prepare a video.** Any video the desktop can name goes as a video message (content type 2): `.mp4`, `.mov`, `.mkv`, `.webm`, `.avi` and the rest. When **Send** is pressed, `line_video_prepare()` in [`video_poster.c`](../../src/video_poster.c) runs on a `line-poster` thread. It reads the clip with `ffprobe` from a passed descriptor, so no file name is ever read as an FFmpeg protocol URL. An MP4 that already has 8-bit H.264 (Baseline, Main or High) at most 1920 pixels on its long side, with AAC sound or none, goes as it is. H.264 and AAC in another container are copied into an MP4 without re-encoding. Anything else (HEVC, AV1, VP9, MPEG-4 Part 2, Opus or MP3 sound, larger pictures) is converted to H.264 and AAC with libx264, NVENC or OpenH264, whichever FFmpeg has, at most 1920 pixels and 60 frames per second, with a bitrate that keeps it within 64 MiB. A converted copy carries no metadata, such as where a phone recorded it, and is deleted once sent. The dialog shows "Converting the video… (N%)". `line_video_poster()` then picks a representative frame from the first second or so and writes a JPEG at most 640 pixels wide, which travels base64 in the request's `poster`. The worker checks the codecs again (`h264_video_info()`); a clip FFmpeg cannot prepare, or one without a poster, goes as a file (content type 14) under its own name. **Send as file** sends the original bytes.
 
 1. **Validate** the chat (a user or group) and the kind, and read the file (`read_attachment()`).
 2. **Make the key material**, and the sealed payload `{"keyMaterial": "<base64>", "fileName": "<name>"}`. The file name is included for files only.
@@ -51,7 +51,7 @@ Video posters share the video's MAC key. A poster whose ciphertext is a multiple
    - `x-line-access: <OBS token>`
    - `x-line-application: DESKTOPWIN…`
    - `x-obs-params: <base64 of {"type":"FILE","ver":"2.0","name":"<uploaded name>","range":"bytes 0-<n-1>/<n>"}>`
-   - `Content-Type: application/octet-stream`
+   - `Content-Type: video/mp4` for the video of a video message, `application/octet-stream` for everything else. LINE's apps stream a video from OBS and give up on one stored as an anonymous octet stream.
 
    The response header `x-obs-oid` gives the real object ID (`OID`).
 7. **Upload the side objects.** For images, the **preview at `<OID>__ud-preview` is the same ciphertext as the original**, so no second plaintext shares its key stream. For videos, the poster JPEG is encrypted with the message's own key material and uploaded at `<OID>__ud-preview`, and the digest list at `<OID>__ud-hash`. LINE's clients decrypt a video poster with the message key, as Avernella does when it receives one ([Downloading](#downloading)), so the poster has to share the video's key stream. LINE's servers, which hold both ciphertexts but not the key, could combine them: the poster is then as exposed as the start of the video, which in a camera clip is mostly compressed picture data. That is the protocol's own design; a video without a poster shows as broken on the recipient's phone.
@@ -62,7 +62,8 @@ Video posters share the video's MAC key. A poster whose ciphertext is a multiple
    | `SID`, `OID` | Where the object is |
    | `FILE_SIZE` | Plaintext size in bytes |
    | `DURATION` | Video length in milliseconds, read from the MP4 header (`video_duration()`) |
-   | `MEDIA_CONTENT_INFO` | Images: JSON `{"category":"original","fileSize":…,"extension":"…","width":…,"height":…,"animated":…}`. Videos: `{"category":"original","fileSize":…,"extension":"mp4","animated":false,"width":…,"height":…}`, with the display size from the video track's `tkhd` |
+   | `MEDIA_CONTENT_INFO` | Images only: JSON `{"category":"original","fileSize":…,"extension":"…","width":…,"height":…,"animated":…}`. A video message carries none, as the LINE app's don't |
+   | `e2eeMark`, `contentType` | Videos: `"2"` and `"2"`, as the LINE app marks an encrypted video |
    | `e2eeVersion` | `"2"` |
 
 Uploading doesn't give anyone access. Recipients can find and decrypt the object only after `sendMessage` delivers its location and key.

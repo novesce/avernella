@@ -11,4 +11,18 @@
  */
 GBytes *line_video_poster(int fd, GCancellable *cancel, GError **error);
 
+/* Called on the helper thread with the share converted so far, 0 to 99. */
+typedef void (*LineVideoProgress)(int percent, gpointer data);
+
+/*
+ * Makes the clip on fd (still the caller's to close) into one LINE's apps
+ * play as a video message: blocks, so call it from a helper thread.
+ * *converted is NULL when the clip already is one; otherwise it is a new
+ * MP4 in dir, which the caller deletes. FALSE when FFmpeg is missing or
+ * cannot read or convert the clip; the caller may then send it as a file.
+ */
+gboolean line_video_prepare(int fd, const char *name, const char *dir,
+			    GCancellable *cancel, LineVideoProgress progress,
+			    gpointer data, char **converted, GError **error);
+
 #endif

@@ -5,6 +5,9 @@
 char *line_obs_token(Line *s, GError **error);
 char *line_obs_upload(const char *token, const char *sid, const char *oid,
 		      const char *name, GBytes *encrypted, GError **error);
+char *line_obs_upload_typed(const char *token, const char *sid, const char *oid,
+			    const char *name, const char *mime,
+			    GBytes *encrypted, GError **e);
 GBytes *line_obs_download(const char *token, const char *sid, const char *oid,
 			  const char *message_id, GError **error);
 GBytes *line_obs_download_original(const char *token, const char *sid,

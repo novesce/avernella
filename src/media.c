@@ -473,8 +473,11 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 							   "bin";
 	g_autofree char *upload_name =
 		g_strdup_printf("%s.%s", uuid, extension);
-	g_autofree char *oid = line_obs_upload(token, sid, request_id,
-					       upload_name, encrypted, error);
+	/* LINE's apps give up on a video stored as an octet stream. */
+	g_autofree char *oid = line_obs_upload_typed(
+		token, sid, request_id, upload_name,
+		type == LINE_MEDIA_VIDEO ? "video/mp4" : NULL, encrypted,
+		error);
 	if (!oid)
 		return NULL;
 	/*
@@ -515,6 +518,18 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 	}
 	json_object_object_add(meta, "e2eeVersion",
 			       json_object_new_string("2"));
+	/*
+	 * The LINE app marks an encrypted video like this and sends no
+	 * MEDIA_CONTENT_INFO for it; its players refuse a video message that
+	 * describes itself like a picture.
+	 */
+	if (type == LINE_MEDIA_VIDEO) {
+		json_object_object_add(meta, "e2eeMark",
+				       json_object_new_string("2"));
+		json_object_object_add(meta, "contentType",
+				       json_object_new_string("2"));
+		g_clear_pointer(&info, json_object_put);
+	}
 	if (info)
 		json_object_object_add(
 			meta, "MEDIA_CONTENT_INFO",

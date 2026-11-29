@@ -302,8 +302,14 @@ static GBytes *transfer(const char *url, const char *token,
 			     limit, timeout, NULL, error);
 }
 
-char *line_obs_upload(const char *token, const char *sid, const char *oid,
-		      const char *name, GBytes *encrypted, GError **e)
+/*
+ * mime: NULL for application/octet-stream. LINE's apps stream a video from
+ * OBS and give up on one stored as an anonymous octet stream, so the video
+ * of a video message goes up as video/mp4, as the LINE app sends it.
+ */
+char *line_obs_upload_typed(const char *token, const char *sid, const char *oid,
+			    const char *name, const char *mime,
+			    GBytes *encrypted, GError **e)
 {
 	if (!token || !segment(sid) || !segment(oid) || !name || !encrypted ||
 	    !g_bytes_get_size(encrypted)) {
@@ -325,11 +331,25 @@ char *line_obs_upload(const char *token, const char *sid, const char *oid,
 	g_autofree char *hdr = g_strconcat("x-obs-params: ", b64, NULL);
 	g_autofree char *url = g_strdup_printf(
 		"https://obs.line-apps.com/r/talk/%s/%s", sid, oid);
+	g_autofree char *type =
+		mime ? g_strconcat("Content-Type: ", mime, NULL) : NULL;
 	char *result = NULL;
 
-	g_autoptr(GBytes) data =
-		transfer(url, token, hdr, encrypted, &result, 65536, 90L, e);
+	if (mime &&
+	    !g_regex_match_simple("^[a-z]+/[a-z0-9.+-]+$", mime, 0, 0)) {
+		invalid(e);
+		return NULL;
+	}
+	g_autoptr(GBytes) data = transfer_full(url, token, hdr, type, encrypted,
+					       &result, NULL, 65536, 90L, NULL,
+					       e);
 	return result;
+}
+
+char *line_obs_upload(const char *token, const char *sid, const char *oid,
+		      const char *name, GBytes *encrypted, GError **e)
+{
+	return line_obs_upload_typed(token, sid, oid, name, NULL, encrypted, e);
 }
 
 /*

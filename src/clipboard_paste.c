@@ -68,7 +68,7 @@ static gboolean looks_like(const guint8 *d, gsize n, const char *mime)
 	return n >= 3 && !memcmp(d, "\xff\xd8\xff", 3);
 }
 
-static char *private_dir(GError **error)
+char *line_paste_dir(GError **error)
 {
 	const char *runtime = g_getenv("XDG_RUNTIME_DIR");
 	g_autofree char *dir = g_build_filename(
@@ -107,7 +107,7 @@ char *line_paste_save(const void *data, gsize length, const char *mime,
 			"The clipboard picture is not a JPEG, PNG or WebP of up to 32 MiB.");
 		return NULL;
 	}
-	g_autofree char *dir = private_dir(error);
+	g_autofree char *dir = line_paste_dir(error);
 
 	if (!dir)
 		return NULL;

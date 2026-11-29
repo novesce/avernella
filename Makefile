@@ -329,7 +329,7 @@ build/test-emoji-message: tests/emoji_message.c build/messaging.o build/rich_mes
 build/test-ui-emoji: tests/ui_emoji.c build/ui_emoji.o build/ui_theme.o build/ui_motion.o $(UI_LANG_OBJECTS)
 build/test-ui-apng: tests/ui_apng.c build/ui_apng.o build/ui_pixels.o
 build/test-emoji: tests/emoji.c build/emoji.o
-build/test-media: tests/media.c build/media.o build/media_crypto.o build/media_io.o build/sealing.o build/thrift.o build/messaging.o build/rich_message.o build/liff_url.o
+build/test-media: tests/media.c build/media.o build/media_crypto.o build/media_io.o build/sealing.o build/thrift.o build/messaging.o build/rich_message.o build/liff_url.o build/video_poster.o
 build/test-call: LDFLAGS += -Wl,--wrap=SDL_OpenAudioDevice,--wrap=SDL_CloseAudioDevice,--wrap=SDL_QueueAudio,--wrap=SDL_DequeueAudio
 build/test-call: tests/call.c build/call.o build/call_group.o build/call_schema.o build/call_wire.o build/call_audio.o build/call_denoise.o build/call_video.o build/call_srtp.o build/call_pdtp.o build/camera_pixels.o build/media_io.o build/tune.o build/memory.o build/udp_batch.o
 build/test-call-group: tests/call_group.c build/call_group.o build/call_schema.o build/call_wire.o
@@ -519,6 +519,12 @@ build/render-bench:
 
 bench: build/render-bench
 	./build/render-bench
+
+# LINE for Android's own media code, from the LINE XAPK, checks the video
+# messages Avernella sends (needs jadx, a JDK and FFmpeg; see testing.md).
+.PHONY: line-client-check
+line-client-check: build/test-media
+	python3 -I tests/line_client_check.py
 
 .PHONY: bench-calls
 bench-calls: build/test-call-net build/test-call-video build/test-udp-batch build/test-call-scheduler

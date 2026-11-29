@@ -4,6 +4,8 @@
 #include "obs_http.h"
 #include "sealing.h"
 #include "messaging.h"
+#include "video_poster.h"
+#include <fcntl.h>
 #include <glib/gstdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -27,6 +29,7 @@ struct expected_video {
 };
 
 static GBytes *object, *sidecar, *preview_blob, *poster_upload;
+static char *object_mime;
 static J *sent;
 static const struct expected_video *video_route;
 static int sent_count, upload_count, download_count, preview_count, token_count;
@@ -80,6 +83,20 @@ char *line_obs_token(Line *s, GError **error)
 	if (s->obs_token)
 		return g_strdup(s->obs_token);
 	return g_strdup("fixture-token");
+}
+
+char *line_obs_upload(const char *token, const char *sid, const char *oid,
+		      const char *name, GBytes *encrypted, GError **error);
+
+/* The original goes up typed; side objects stay octet streams. */
+char *line_obs_upload_typed(const char *token, const char *sid, const char *oid,
+			    const char *name, const char *mime,
+			    GBytes *encrypted, GError **error)
+{
+	g_free(object_mime);
+	object_mime = g_strdup(mime);
+	g_assert_true(g_str_has_prefix(oid, "reqid-"));
+	return line_obs_upload(token, sid, oid, name, encrypted, error);
 }
 
 char *line_obs_upload(const char *token, const char *sid, const char *oid,
@@ -574,6 +591,101 @@ static void video_fallback(void)
 	}
 }
 
+static void write_export(const char *dir, const char *name, const void *data,
+			 gsize size)
+{
+	g_autofree char *path = g_build_filename(dir, name, NULL);
+
+	g_assert_true(g_file_set_contents(path, data, (gssize)size, NULL));
+}
+
+static void write_export_bytes(const char *dir, const char *name, GBytes *b)
+{
+	gsize size;
+	const void *data = g_bytes_get_data(b, &size);
+
+	write_export(dir, name, data, size);
+}
+
+/*
+ * For tests/line_client_check.py: sends the clip named by
+ * AVERNELLA_VIDEO_SOURCE as the UI does (converted when LINE would not play
+ * it, with its poster frame) and writes into AVERNELLA_VIDEO_EXPORT what
+ * would reach LINE: the uploaded objects, the key material and the message
+ * metadata. Skipped without those variables.
+ */
+static void export_video(void)
+{
+	g_autoptr(GError) err = NULL;
+	g_autofree char *converted = NULL;
+	g_autofree char *base = NULL;
+	const char *source = g_getenv("AVERNELLA_VIDEO_SOURCE");
+	const char *dir = g_getenv("AVERNELLA_VIDEO_EXPORT");
+
+	if (!source || !dir) {
+		g_test_skip("run by tests/line_client_check.py");
+		return;
+	}
+	Line s = session();
+	int fd = open(source, O_RDONLY | O_CLOEXEC);
+
+	g_assert_cmpint(fd, >=, 0);
+	base = g_path_get_basename(source);
+	g_assert_true(line_video_prepare(fd, base, dir, NULL, NULL, NULL,
+					 &converted, &err));
+	g_assert_no_error(err);
+	close(fd);
+	const char *path = converted ? converted : source;
+
+	g_autoptr(GBytes) poster =
+		line_video_poster(open(path, O_RDONLY | O_CLOEXEC), NULL, &err);
+
+	g_assert_no_error(err);
+	sent_count = upload_count = 0;
+	g_clear_pointer(&poster_upload, g_bytes_unref);
+	g_autoptr(J) ack = line_send_attachment(&s, GROUP, path,
+						LINE_MEDIA_VIDEO, poster, &err);
+
+	g_assert_no_error(err);
+	g_assert_nonnull(ack);
+	g_autoptr(J) payload =
+		line_open_payload(&s, sent, LINE_MEDIA_VIDEO, &err);
+
+	g_assert_no_error(err);
+	g_autoptr(J) summary = obj();
+	g_autofree char *plain = NULL;
+	const char *key = strfield(payload, "keyMaterial");
+	gsize plain_size = 0;
+
+	json_object_object_add(
+		summary, "contentType",
+		json_object_new_int(json_object_get_int(field(sent, "15"))));
+	json_object_object_add(summary, "metadata",
+			       json_object_get(field(sent, "18")));
+	json_object_object_add(
+		summary, "mime",
+		object_mime ? json_object_new_string(object_mime) : NULL);
+	json_object_object_add(summary, "converted",
+			       json_object_new_boolean(converted != NULL));
+	const char *text = json_object_to_json_string_ext(
+		summary,
+		JSON_C_TO_STRING_PRETTY | JSON_C_TO_STRING_NOSLASHESCAPE);
+
+	write_export(dir, "meta.json", text, strlen(text));
+	write_export(dir, "key", key, strlen(key));
+	write_export_bytes(dir, "video", object);
+	if (sidecar)
+		write_export_bytes(dir, "hash", sidecar);
+	if (poster_upload)
+		write_export_bytes(dir, "preview", poster_upload);
+	g_assert_true(g_file_get_contents(path, &plain, &plain_size, NULL));
+	write_export(dir, "plain.mp4", plain, plain_size);
+	if (converted)
+		g_unlink(converted);
+	g_clear_pointer(&s.history_secrets, g_array_unref);
+	json_object_put(s.keys);
+}
+
 static void attachment_case(gconstpointer value)
 {
 	int type = GPOINTER_TO_INT(value);
@@ -632,13 +744,13 @@ static void attachment_case(gconstpointer value)
 		g_assert_cmpuint(g_bytes_get_size(sidecar), ==, 64);
 		g_assert_cmpstr(strfield(field(sent, "18"), "DURATION"), ==,
 				"1500");
-		const char *info =
-			strfield(field(sent, "18"), "MEDIA_CONTENT_INFO");
+		/* Marked as the LINE app marks a video; no picture info. */
+		J *video_meta = field(sent, "18");
 
-		g_assert_nonnull(info);
-		g_assert_nonnull(strstr(info, "\"extension\":\"mp4\""));
-		g_assert_nonnull(strstr(info, "\"width\":1280"));
-		g_assert_nonnull(strstr(info, "\"height\":720"));
+		g_assert_null(strfield(video_meta, "MEDIA_CONTENT_INFO"));
+		g_assert_cmpstr(strfield(video_meta, "e2eeMark"), ==, "2");
+		g_assert_cmpstr(strfield(video_meta, "contentType"), ==, "2");
+		g_assert_cmpstr(object_mime, ==, "video/mp4");
 		/* The poster opens with the message key, like LINE's own. */
 		g_autoptr(GBytes) opened_poster = NULL;
 		g_autoptr(J) sealed =
@@ -656,6 +768,8 @@ static void attachment_case(gconstpointer value)
 		g_assert_true(g_bytes_equal(opened_poster, poster));
 	} else {
 		g_assert_null(field(field(sent, "18"), "DURATION"));
+		g_assert_null(object_mime);
+		g_assert_null(field(field(sent, "18"), "e2eeMark"));
 	}
 	g_autoptr(GBytes) read = line_download_attachment(&s, sent, &err);
 	g_assert_no_error(err);
@@ -1069,6 +1183,7 @@ int main(int argc, char **argv)
 	g_test_add_data_func("/media/square-file-v1-upload", GINT_TO_POINTER(1),
 			     square_attachment_upload);
 	g_test_add_func("/media/video-falls-back-to-file", video_fallback);
+	g_test_add_func("/media/export-video", export_video);
 	g_test_add_func("/media/independent-crypto-vector", crypto_vector);
 	g_test_add_func("/media/independent-video-chunks", chunk_vector);
 	g_test_add_data_func("/media/group-image",
