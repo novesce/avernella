@@ -48,7 +48,7 @@ The call thread uses one UDP socket for everything ([`udp_batch.c`](../../src/ud
 
 ## 1. Getting a call route
 
-**Outgoing** (`callStart`, `line_call_start()`): `acquireCallRoute` on `/V4` with `{2: peer MID, 3: 1 (audio) or 2 (video), 4: {"devname": "Avernella"}}`. The route reply:
+**Outgoing** (`callStart`, `line_call_start()`): `acquireCallRoute` on `/V4` with `{2: peer MID, 3: 1 (audio) or 2 (video), 4: {"devname": "Windows"}}`, the device name LINE's Windows app sends. The route reply:
 
 | Field | Meaning |
 | ----- | ------- |
@@ -110,7 +110,7 @@ Every message is wrapped by `call_envelope()`:
 
 **Outgoing call:**
 
-1. `run_call()` builds `call_setup()`: our MID, the peer's, both zones, a user agent `{"Linux", "1", "Avernella"}`, the device ID, capabilities `1 2 3 6 7`, the **offer**, a credential, `freecall.audio` or `freecall.video`, the session type ID and three feature entries. It is sent on plane 3 as message `0x2141`.
+1. `run_call()` builds `call_setup()`: our MID, the peer's, both zones, a user agent naming the same client as the `x-line-application` header (`call_user_agent()`: OS `WINDOWS` and its version, device `DESKTOPWIN`, app version, and in field 7 the whole header value as `app_release_info`), the device ID, capabilities `1 2 3 6 7`, the **offer**, a credential, `freecall.audio` or `freecall.video`, the session type ID and three feature entries. It is sent on plane 3 as message `0x2141`.
 2. The **credential** is `SHA-256(caller ‖ "::" ‖ callee ‖ "::" ‖ call token ‖ "::" ‖ call ID)` (`call_credential()`). It proves to the relay that we hold the route's token without sending the token itself.
 3. The peer rings. The client plays the ringback sound and waits up to the call's deadline ("The call was not answered").
 4. The peer's **answer** arrives. `setup_media()` reads the answer's media description, derives the SRTP keys, and starts audio (and video, if negotiated).

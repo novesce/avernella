@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* Field maps and advertised audio streams follow evex-dev/linejs v3.6.5 (MIT). */
 #include "call_schema.h"
+#include "line.h"
 #include <openssl/rand.h>
 #include <string.h>
 
@@ -447,9 +448,16 @@ gboolean call_video_profile(Slice answer, guint8 *payload, guint32 *local_ssrc,
 
 void call_user_agent(Pb *b)
 {
-	pb_text(b, 1, "Linux");
-	pb_text(b, 2, "1");
-	pb_text(b, 3, "Avernella");
+	/*
+	 * planet_user_agent: OS name, OS version, device name, app version
+	 * and app_release_info (7), which LINE's apps fill with the same
+	 * value as the x-line-application header.
+	 */
+	pb_text(b, 1, LINE_APP_SYSTEM);
+	pb_text(b, 2, LINE_APP_SYSTEM_VERSION);
+	pb_text(b, 3, "DESKTOPWIN");
+	pb_text(b, 5, LINE_APP_VERSION);
+	pb_text(b, 7, LINE_APP_ID);
 }
 
 static void call_credential(const CallInfo *s, gboolean answer,
@@ -494,7 +502,9 @@ void call_verify(Pb *out, const CallInfo *s)
 	call_credential(s, TRUE, credential);
 	pb_bytes(out, 9, (Slice){ credential, 32 });
 	pb_text(out, 10, s->video ? "freecall.video" : "freecall.audio");
+	pb_uint(out, 11, 1); /* crt */
 	pb_uint(out, 12, 1);
+	pb_uint(out, 22, 1); /* voip_stat_eligible */
 	pb_uint(out, 105, 0);
 }
 
@@ -524,6 +534,7 @@ void call_setup(Pb *out, const CallInfo *s)
 	pb_bytes(out, 10, (Slice){ credential, 32 });
 	pb_uint(out, 11, 0);
 	pb_text(out, 12, s->video ? "freecall.video" : "freecall.audio");
+	pb_uint(out, 13, 1); /* crt */
 	pb_uint(out, 14, 1);
 	pb_text(out, 21, s->stid);
 	const guint features[] = { 16, 17, 0 };
@@ -536,6 +547,7 @@ void call_setup(Pb *out, const CallInfo *s)
 		pb_uint(&feature, 3, 0);
 		pb_msg(out, 25, &feature);
 	}
+	pb_uint(out, 26, 1); /* voip_stat_eligible */
 	pb_uint(out, 53, 0);
 	pb_uint(out, 105, 0);
 }

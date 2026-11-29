@@ -3619,6 +3619,39 @@ static void pdtp_varints(void)
 	g_assert_false(call_pdtp_read_varint(&p, two + 1, &v));
 }
 
+static void assert_text(Slice ua, guint field, const char *want)
+{
+	Slice v = pb_data(ua, field);
+
+	g_assert_nonnull(v.p);
+	g_assert_cmpmem(v.p, v.n, want, strlen(want));
+}
+
+/*
+ * The call user agent names the same client as every HTTP request,
+ * including app_release_info (7) in the x-line-application form.
+ */
+static void user_agent(void)
+{
+	Pb ua = { 0 };
+
+	call_user_agent(&ua);
+	g_assert_false(ua.overflow);
+	Slice s = PB_SLICE(ua);
+
+	assert_text(s, 1, LINE_APP_SYSTEM);
+	assert_text(s, 2, LINE_APP_SYSTEM_VERSION);
+	assert_text(s, 3, "DESKTOPWIN");
+	assert_text(s, 5, LINE_APP_VERSION);
+	assert_text(s, 7,
+		    "DESKTOPWIN\t" LINE_APP_VERSION "\t" LINE_APP_SYSTEM
+		    "\t" LINE_APP_SYSTEM_VERSION);
+	g_assert_null(pb_data(s, 4).p);
+	g_assert_null(pb_data(s, 6).p);
+	g_assert_cmpstr(LINE_APP_HEADER, ==,
+			"x-line-application: " LINE_APP_ID);
+}
+
 int main(int argc, char **argv)
 {
 	g_setenv("LINE_EXPERIMENTAL_VIDEO", "0", TRUE);
@@ -3627,6 +3660,7 @@ int main(int argc, char **argv)
 	g_test_init(&argc, &argv, NULL);
 	events = g_async_queue_new_full(g_free);
 	g_test_add_func("/call/wire-vector", frame_vector);
+	g_test_add_func("/call/user-agent", user_agent);
 	g_test_add_func("/call/pdtp-varints", pdtp_varints);
 	g_test_add_func("/call/pdtp-loopback", pdtp_loopback);
 	g_test_add_func("/call/pdtp-official-packets", pdtp_official_packets);

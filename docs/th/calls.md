@@ -54,7 +54,7 @@ Avernella โทรออกและรับสายเสียงและ�
 
 ## 1. การขอ call route
 
-**โทรออก** (`callStart`, `line_call_start()`): `acquireCallRoute` บน `/V4` ด้วย `{2: MID ของอีกฝ่าย, 3: 1 (เสียง) หรือ 2 (วิดีโอ), 4: {"devname": "Avernella"}}` คำตอบ route
+**โทรออก** (`callStart`, `line_call_start()`): `acquireCallRoute` บน `/V4` ด้วย `{2: MID ของอีกฝ่าย, 3: 1 (เสียง) หรือ 2 (วิดีโอ), 4: {"devname": "Windows"}}` ซึ่งเป็นชื่ออุปกรณ์ที่แอป LINE บน Windows ส่ง คำตอบ route
 
 | ฟิลด์ | ความหมาย |
 | ----- | -------- |
@@ -116,7 +116,7 @@ relay ตอบด้วยแพ็กเก็ต bootstrap ของตัว
 
 **โทรออก**
 
-1. `run_call()` สร้าง `call_setup()`: MID ของเรา ของอีกฝ่าย โซนทั้งสอง user agent `{"Linux", "1", "Avernella"}` device ID ความสามารถ `1 2 3 6 7` **offer** credential `freecall.audio` หรือ `freecall.video` session type ID และรายการฟีเจอร์สามตัว ส่งบน plane 3 เป็นข้อความ `0x2141`
+1. `run_call()` สร้าง `call_setup()`: MID ของเรา ของอีกฝ่าย โซนทั้งสอง user agent ที่ระบุไคลเอนต์ตัวเดียวกับเฮดเดอร์ `x-line-application` (`call_user_agent()`: ระบบปฏิบัติการ `WINDOWS` และเวอร์ชัน อุปกรณ์ `DESKTOPWIN` เวอร์ชันแอป และในฟิลด์ 7 ค่าทั้งหมดของเฮดเดอร์เป็น `app_release_info`) device ID ความสามารถ `1 2 3 6 7` **offer** credential `freecall.audio` หรือ `freecall.video` session type ID และรายการฟีเจอร์สามตัว ส่งบน plane 3 เป็นข้อความ `0x2141`
 2. **credential** คือ `SHA-256(ผู้โทร ‖ "::" ‖ ผู้รับ ‖ "::" ‖ โทเค็นการโทร ‖ "::" ‖ รหัสการโทร)` (`call_credential()`) ใช้พิสูจน์กับ relay ว่าเราถือโทเค็นของ route โดยไม่ต้องส่งตัวโทเค็นไป
 3. อีกฝ่ายมีเสียงเรียก ไคลเอนต์เล่นเสียงรอสายและรอจนถึงเส้นตายของสาย ("The call was not answered")
 4. **answer** ของอีกฝ่ายมาถึง `setup_media()` อ่านคำอธิบายมีเดียใน answer สร้างกุญแจ SRTP และเริ่มเสียง (และวิดีโอ ถ้าต่อรองได้)

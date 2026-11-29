@@ -116,15 +116,40 @@ static gpointer run(gpointer data)
 		if (reply)
 			more = line_talk_sync_apply(&l->sync, reply, collect,
 						    ops, &reload);
-		if (!g_strcmp0(g_getenv("LINE_DEBUG_SYNC"), "1"))
-			g_printerr(
-				"line-sync %s after %lld ms, %zu operations%s\n",
-				reply ? "reply" :
-				error ? error->message :
-					"?",
-				(long long)(took / 1000),
-				json_object_array_length(ops),
-				more ? ", more" : "");
+		if (!g_strcmp0(g_getenv("LINE_DEBUG_SYNC"), "1")) {
+			GString *kinds = g_string_new(NULL);
+			size_t n_ops = json_object_array_length(ops);
+
+			for (size_t i = 0; i < n_ops; i++) {
+				J *op = json_object_array_get_idx(ops, i);
+				gint64 t =
+					json_object_get_int64(field(op, "3"));
+				J *m = field(op, "20");
+
+				if (i)
+					g_string_append_c(kinds, ',');
+				if (m)
+					g_string_append_printf(
+						kinds,
+						"%" G_GINT64_FORMAT "(ct=%d)",
+						t,
+						json_object_get_int(
+							field(m, "15")));
+				else
+					g_string_append_printf(
+						kinds, "%" G_GINT64_FORMAT, t);
+			}
+			g_printerr("line-sync %s after %lld ms, %zu operations"
+				   "%s%s%s\n",
+				   reply ? "reply" :
+				   error ? error->message :
+					   "?",
+				   (long long)(took / 1000), n_ops,
+				   kinds->len ? " [" : "",
+				   kinds->len ? kinds->str : "",
+				   kinds->len ? "]" : "");
+			g_string_free(kinds, TRUE);
+		}
 		g_mutex_lock(&l->lock);
 		stopping = l->stop;
 		if (generation == l->access_generation &&

@@ -2936,6 +2936,11 @@ static gboolean handle(struct voice_call *c, const struct call_endpoint *source,
 		return TRUE;
 	}
 	case 7:
+		if (!g_strcmp0(g_getenv("LINE_CALL_DEBUG"), "1"))
+			g_printerr(
+				"line-call remote_rel code=%" G_GUINT64_FORMAT
+				"\n",
+				pb_number(msg.data, 1, 0));
 		pb_uint(&rsp, 1, 0);
 		c->remote_end = TRUE;
 		send_control(c, 3, 8, 0x2245, &rsp, hdr);
@@ -3777,15 +3782,34 @@ static void release_session(struct voice_call *c, guint rel_code,
 		    (packet[4] & 0xf8) == 0x18 &&
 		    equal_address(&from, &c->relay) &&
 		    call_wire_open(&c->wire, (Slice){ packet, size },
-				   &decoded) &&
-		    group_release_reply(c, PB_SLICE(decoded), request)) {
-			confirmed = TRUE;
-			break;
+				   &decoded)) {
+			if (group_release_reply(c, PB_SLICE(decoded),
+						request)) {
+				confirmed = TRUE;
+				break;
+			}
+			if (!g_strcmp0(g_getenv("LINE_CALL_DEBUG"), "1")) {
+				Slice h = pb_data(PB_SLICE(decoded), 1);
+				Slice sc = pb_data(PB_SLICE(decoded), 3);
+				Slice bd = pb_data(sc, 2);
+				PbField f = { 0 };
+
+				pb_next(&bd, &f);
+				g_printerr(
+					"line-call release_rx id=0x%" G_GINT64_MODIFIER
+					"x field=%u res=%" G_GUINT64_FORMAT
+					" rel=%" G_GUINT64_FORMAT "\n",
+					pb_number(h, 2, 0), f.field,
+					pb_number(f.data, 1, 999),
+					pb_number(f.data, 2, 999));
+			}
 		}
 	}
-	if (c->stats.next)
-		g_printerr("call-stats leave confirmed=%d attempts=%u\n",
-			   confirmed, attempts);
+	if (c->stats.next || !g_strcmp0(g_getenv("LINE_CALL_DEBUG"), "1"))
+		g_printerr("line-call release group=%d rel_code=%u releaser=%s "
+			   "media=%u confirmed=%d attempts=%u\n",
+			   group, rel_code, releaser, media, confirmed,
+			   attempts);
 }
 
 static gpointer voice_thread(gpointer data)
@@ -4059,6 +4083,17 @@ static gboolean setup_route(struct voice_call *c, J *route, GError **e)
 	s->i_zone = g_strdup(strfield(route, "6"));
 	s->r_zone = g_strdup(strfield(route, "7"));
 	s->stid = g_strdup(strfield(route, "13"));
+	if (!g_strcmp0(g_getenv("LINE_CALL_DEBUG"), "1"))
+		g_printerr(
+			"line-call route flow=%d fake=%d stid=%d caps=%zu\n",
+			json_object_get_int(field(route, "2")),
+			json_object_get_boolean(field(route, "8")),
+			s->stid && *s->stid,
+			field(route, "21") &&
+					json_object_is_type(field(route, "21"),
+							    json_type_array) ?
+				json_object_array_length(field(route, "21")) :
+				(size_t)0);
 	return setup_relay(c, host, strfield(route, "17"), port, pub, e);
 }
 
@@ -4261,8 +4296,9 @@ J *line_call_start(Line *s, const char *chat, gboolean video, GError **e)
 	g_autoptr(J) args = obj();
 	J *env = obj();
 
+	/* What LINE's Windows app names itself in fromEnvInfo. */
 	json_object_object_add(env, "devname",
-			       json_object_new_string("Avernella"));
+			       json_object_new_string("Windows"));
 	json_object_object_add(args, "2:str", json_object_new_string(chat));
 	json_object_object_add(args, "3:i32",
 			       json_object_new_int(video ? 2 : 1));

@@ -169,9 +169,14 @@ static inline guint64 line_message_file_size(J *metadata)
  * same everywhere: a request that names another version than the session's
  * other requests looks like a second, different client.
  */
-#define LINE_APP_HEADER \
-	"x-line-application: DESKTOPWIN\t9.7.0.3556\tWINDOWS\t10.0.0-NT-x64"
-#define LINE_USER_AGENT "Line/9.7.0.3556"
+#define LINE_APP_VERSION "9.7.0.3556"
+#define LINE_APP_SYSTEM "WINDOWS"
+#define LINE_APP_SYSTEM_VERSION "10.0.0-NT-x64"
+#define LINE_APP_ID                                          \
+	"DESKTOPWIN\t" LINE_APP_VERSION "\t" LINE_APP_SYSTEM \
+	"\t" LINE_APP_SYSTEM_VERSION
+#define LINE_APP_HEADER "x-line-application: " LINE_APP_ID
+#define LINE_USER_AGENT "Line/" LINE_APP_VERSION
 
 /*
  * LINE's language tag, as in the x-lal header and LiffViewRequest.lang:
