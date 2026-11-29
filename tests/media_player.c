@@ -277,10 +277,11 @@ static void keeps_phone_rotation(struct fixture *f, gconstpointer data)
 
 	wait_for(p, has_picture);
 	g_assert_true(line_player_take_picture(p, 0, &pic));
-	/* mpv turns the picture upright before the presenters see it. */
-	g_assert_cmpuint(pic.width, ==, 120);
-	g_assert_cmpuint(pic.height, ==, 160);
-	g_assert_cmpuint(pic.rotation, ==, 0);
+	/* Not turned by mpv: the presenters apply the rotation. */
+	g_assert_cmpuint(pic.width, ==, 160);
+	g_assert_cmpuint(pic.height, ==, 120);
+	/* Counter-clockwise 90 is 270 clockwise, as the presenters take it. */
+	g_assert_cmpuint(pic.rotation, ==, 270);
 	g_bytes_unref(pic.pixels);
 	line_player_free(p);
 }

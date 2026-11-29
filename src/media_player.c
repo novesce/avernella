@@ -3,9 +3,11 @@
  * The in-app video player on libmpv. mpv demuxes, decodes, plays the sound
  * and keeps the picture in step with it exactly as the mpv player does. Its
  * software renderer draws each frame as RGB into memory at the video's
- * display size, rotation applied, within the presenters' 1920 x 1080 limit,
- * and libswscale turns that into the BT.601 I420 the call-video presenters
- * take.
+ * display size within the presenters' 1920 x 1080 limit, and libswscale
+ * turns that into the BT.601 I420 the call-video presenters take. mpv does
+ * not turn phone clips (its software renderer asserts on some, as libmpv
+ * 0.41 does): the file's rotation goes to the presenters, which turn the
+ * picture on the GPU as they do for call video.
  *
  * Threads follow libmpv's render API rules: mpv runs its own threads; an
  * event thread waits in mpv_wait_event(); a render thread calls only the
@@ -36,7 +38,8 @@ enum watch {
 	WATCH_EOF,
 	WATCH_PICTURE,
 	WATCH_HWDEC,
-	WATCH_AUDIO
+	WATCH_AUDIO,
+	WATCH_ROTATION
 };
 
 struct line_player {
@@ -56,7 +59,7 @@ struct line_player {
 	GCond cond;
 	/* Under lock */
 	gboolean quit, redraw, paused, ended, video, audio, ready;
-	unsigned int out_w, out_h;
+	unsigned int out_w, out_h, rotation;
 	double position, duration;
 	gint64 seek_until; /* time-pos is stale until the seek lands */
 	const char *decoder;
@@ -116,7 +119,8 @@ static void on_update(void *data)
 }
 
 /* Render thread. Draws the current frame and publishes it as I420. */
-static void draw_frame(LinePlayer *p, unsigned int w, unsigned int h)
+static void draw_frame(LinePlayer *p, unsigned int w, unsigned int h,
+		       unsigned int rotation)
 {
 	size_t stride = ((gsize)w * 4 + 63) & ~(gsize)63;
 	gsize need = stride * h;
@@ -160,7 +164,7 @@ static void draw_frame(LinePlayer *p, unsigned int w, unsigned int h)
 	p->shown.pixels = g_bytes_new_take(yuv, luma + 2 * chroma);
 	p->shown.width = w;
 	p->shown.height = h;
-	p->shown.rotation = 0; /* mpv has already turned the picture */
+	p->shown.rotation = rotation;
 	p->shown.serial++;
 	p->ready = TRUE;
 	g_mutex_unlock(&p->lock);
@@ -178,13 +182,13 @@ static gpointer render_thread(gpointer data)
 			continue;
 		}
 		p->redraw = FALSE;
-		unsigned int w = p->out_w, h = p->out_h;
+		unsigned int w = p->out_w, h = p->out_h, turn = p->rotation;
 
 		g_mutex_unlock(&p->lock);
 		uint64_t flags = mpv_render_context_update(p->render);
 
 		if ((flags & MPV_RENDER_UPDATE_FRAME) && w && h)
-			draw_frame(p, w, h);
+			draw_frame(p, w, h, turn);
 		g_mutex_lock(&p->lock);
 	}
 	g_mutex_unlock(&p->lock);
@@ -225,7 +229,11 @@ static void property_changed(LinePlayer *p, const mpv_event_property *prop,
 
 	switch (what) {
 	case WATCH_TIME:
-		if (have && now >= p->seek_until)
+		/*
+		 * Paused, the position stays where the pause or seek put
+		 * it: mpv may still report a frame from before the pause.
+		 */
+		if (have && now >= p->seek_until && !p->paused)
 			p->position = MAX(0, *(double *)prop->data);
 		break;
 	case WATCH_DURATION:
@@ -244,21 +252,16 @@ static void property_changed(LinePlayer *p, const mpv_event_property *prop,
 		const mpv_node *node = have ? prop->data : NULL;
 		gint64 w = node ? node_int(node, "dw") : 0;
 		gint64 h = node ? node_int(node, "dh") : 0;
-		gint64 turn = node ? node_int(node, "rotate") : 0;
 
-		if (turn == 90 || turn == 270) {
-			gint64 t = w;
-
-			w = h;
-			h = t;
-		}
+		/* Not turned: the presenters apply p->rotation. */
 		output_size(p, w, h);
 		p->video = p->out_w > 0;
 		p->redraw = TRUE;
 		g_cond_broadcast(&p->cond);
 		if (p->video && debug_media())
-			g_printerr("media-player: mpv video=%s %ux%u\n",
-				   p->decoder, p->out_w, p->out_h);
+			g_printerr(
+				"media-player: mpv video=%s %ux%u rotation=%u\n",
+				p->decoder, p->out_w, p->out_h, p->rotation);
 		break;
 	}
 	case WATCH_HWDEC:
@@ -267,6 +270,16 @@ static void property_changed(LinePlayer *p, const mpv_event_property *prop,
 	case WATCH_AUDIO:
 		p->audio = have && strcmp(*(char **)prop->data, "no");
 		break;
+	case WATCH_ROTATION: {
+		/* Clockwise, as the presenters take it. */
+		gint64 turn = have ? *(gint64 *)prop->data : 0;
+
+		p->rotation =
+			(unsigned int)(((turn % 360 + 360) % 360) / 90 * 90);
+		p->redraw = TRUE;
+		g_cond_broadcast(&p->cond);
+		break;
+	}
 	default:
 		break;
 	}
@@ -364,6 +377,7 @@ static void set_options(mpv_handle *mpv)
 		{ "vo", "libmpv" },
 		{ "keep-open", "yes" },
 		{ "keep-open-pause", "no" },
+		{ "video-rotate", "no" },
 		{ "audio-client-name", "Avernella" },
 		{ "title", "Avernella video" },
 	};
@@ -398,6 +412,9 @@ static void watch(mpv_handle *mpv)
 	mpv_observe_property(mpv, WATCH_HWDEC, "hwdec-current",
 			     MPV_FORMAT_STRING);
 	mpv_observe_property(mpv, WATCH_AUDIO, "aid", MPV_FORMAT_STRING);
+	mpv_observe_property(mpv, WATCH_ROTATION,
+			     "current-tracks/video/demux-rotation",
+			     MPV_FORMAT_INT64);
 }
 
 LinePlayer *line_player_open(int fd, guint gpu_vendor,

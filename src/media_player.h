@@ -7,7 +7,7 @@
  * The in-app video player on libmpv: mpv decodes, with VA-API or NVDEC when
  * the driver offers it, plays the sound and keeps the picture in step with
  * it. Pictures become tightly packed BT.601 I420 for the same presenters as
- * call video, already turned the right way up.
+ * call video, with the file's rotation for them to apply.
  */
 typedef struct line_player LinePlayer;
 
