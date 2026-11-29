@@ -8,7 +8,14 @@
 
 static gboolean line_layout;
 static int sidebar_width;
-static int custom_accent = -1, custom_background = -1;
+/* The saved custom colors, by enum ui_color; -1 uses the preset. */
+static int custom[UI_COLOR_COUNT] = { -1, -1, -1, -1 };
+static const char *const color_files[UI_COLOR_COUNT] = {
+	[UI_COLOR_ACCENT] = "accent-color",
+	[UI_COLOR_BACKGROUND] = "background-color",
+	[UI_COLOR_SENT] = "sent-bubble-color",
+	[UI_COLOR_RECEIVED] = "received-bubble-color",
+};
 enum ui_palette ui_palette;
 
 static const struct ui_surface_colors default_surface = {
@@ -53,6 +60,8 @@ static const char *const bad_hex =
 	N_("Enter a color as #RRGGBB, for example #FF5BA9.");
 static const char *const too_light =
 	N_("This background is too light for the text. Pick a darker color.");
+static const char *const dark_bubble =
+	N_("This bubble is too light for the text. Pick a darker color.");
 static const char *const hidden_accent =
 	N_("The accent color is too hard to see on this background.");
 
@@ -203,24 +212,44 @@ static guint tint(guint bg, guint accent, guint heading, double t)
 	return c;
 }
 
+/*
+ * Text on a colored fill: a dark shade of the fill or white, whichever
+ * contrasts more, and pure black or white when neither reaches 4.5:1 (one
+ * of those always does).
+ */
+static guint ink_on(guint fill)
+{
+	guint dark = mix(fill, 0, .87);
+	double d = ui_theme_contrast(dark, fill),
+	       w = ui_theme_contrast(0xffffff, fill);
+
+	if (MAX(d, w) >= TEXT_CONTRAST)
+		return d >= w ? dark : 0xffffff;
+	return ui_theme_contrast(0, fill) >= w ? 0 : 0xffffff;
+}
+
+struct ui_bubble_colors ui_bubble = { 0xff5ba9, 0x210d1a, UI_DEFAULT_RAISED,
+				      UI_DEFAULT_BODY };
+
 static void apply(void)
 {
-	guint bg = custom_background >= 0 ? (guint)custom_background :
-					    UI_DEFAULT_BG;
+	int ca = custom[UI_COLOR_ACCENT], cb = custom[UI_COLOR_BACKGROUND];
+	int cs = custom[UI_COLOR_SENT], cr = custom[UI_COLOR_RECEIVED];
+	guint bg = cb >= 0 ? (guint)cb : UI_DEFAULT_BG;
 
 	ui_surface = derive_surface(bg);
 	ui_accent = ui_palettes[ui_palette];
-	if (custom_accent >= 0) {
-		guint a = custom_accent, dark = mix(a, 0, .87);
-
-		ui_accent.accent = a;
-		ui_accent.hover = mix(a, 0xffffff, .3);
-		ui_accent.ink = ui_theme_contrast(dark, a) >=
-						ui_theme_contrast(0xffffff, a) ?
-					dark :
-					0xffffff;
+	if (ca >= 0) {
+		ui_accent.accent = ca;
+		ui_accent.hover = mix(ca, 0xffffff, .3);
+		ui_accent.ink = ink_on(ca);
 	}
-	if (custom_accent >= 0 || custom_background >= 0) {
+	/* Bubbles follow the accent and the raised surface by default. */
+	ui_bubble.out = cs >= 0 ? (guint)cs : ui_accent.accent;
+	ui_bubble.out_ink = cs >= 0 ? ink_on(cs) : ui_accent.ink;
+	ui_bubble.in = cr >= 0 ? (guint)cr : ui_surface.raised;
+	ui_bubble.in_ink = ui_surface.body;
+	if (ca >= 0 || cb >= 0) {
 		ui_accent.selected =
 			tint(bg, ui_accent.accent, ui_surface.heading, .21);
 		ui_accent.selection =
@@ -264,14 +293,10 @@ void ui_theme_format_hex(guint rgb, char out[8])
 	g_snprintf(out, 8, "#%06X", rgb & 0xffffff);
 }
 
-int ui_theme_custom_accent(void)
+int ui_theme_custom(enum ui_color which)
 {
-	return custom_accent;
-}
-
-int ui_theme_custom_background(void)
-{
-	return custom_background;
+	g_return_val_if_fail((guint)which < UI_COLOR_COUNT, -1);
+	return custom[which];
 }
 
 static gboolean accent_visible(guint accent, int background)
@@ -281,40 +306,55 @@ static gboolean accent_visible(guint accent, int background)
 	return ui_theme_contrast(accent, bg) >= ACCENT_CONTRAST;
 }
 
-gboolean ui_theme_background_readable(guint rgb)
+/*
+ * A received bubble keeps the light body text, the muted reply preview and
+ * the links in the accent hover color, so it must stay dark enough for all.
+ */
+static gboolean received_readable(guint fill)
 {
-	struct ui_surface_colors c = derive_surface(rgb & 0xffffff);
-
-	return readable_surface(&c);
+	return ui_theme_contrast(ui_surface.body, fill) >= TEXT_CONTRAST &&
+	       ui_theme_contrast(ui_surface.muted, fill) >= ACCENT_CONTRAST &&
+	       ui_theme_contrast(ui_accent.hover, fill) >= ACCENT_CONTRAST;
 }
 
-guint ui_theme_readable_background(guint rgb)
+gboolean ui_theme_readable(enum ui_color which, guint rgb)
 {
-	/* Black always reads, so this ends by t = 1 at the latest. */
-	for (int i = 0; i < 50; i++) {
-		guint c = mix(rgb & 0xffffff, 0, i * .02);
+	struct ui_surface_colors c;
 
-		if (ui_theme_background_readable(c))
+	rgb &= 0xffffff;
+	switch (which) {
+	case UI_COLOR_ACCENT:
+		return accent_visible(rgb, custom[UI_COLOR_BACKGROUND]);
+	case UI_COLOR_BACKGROUND:
+		c = derive_surface(rgb);
+		return readable_surface(&c);
+	case UI_COLOR_RECEIVED:
+		return received_readable(rgb);
+	default:
+		/* Text on a sent bubble follows its color, so any color reads. */
+		return TRUE;
+	}
+}
+
+guint ui_theme_adjust(enum ui_color which, guint rgb)
+{
+	/* An accent is lightened; backgrounds and received bubbles darkened. */
+	guint toward = which == UI_COLOR_ACCENT ? 0xffffff : 0;
+
+	rgb &= 0xffffff;
+	for (int i = 0; i <= 50; i++) {
+		guint c = mix(rgb, toward, i * .02);
+
+		if (ui_theme_readable(which, c))
 			return c;
 	}
-	return 0;
+	return toward;
 }
 
-guint ui_theme_visible_accent(guint rgb)
+void ui_theme_preview(enum ui_color which, int rgb)
 {
-	for (int i = 0; i < 50; i++) {
-		guint c = mix(rgb & 0xffffff, 0xffffff, i * .02);
-
-		if (accent_visible(c, custom_background))
-			return c;
-	}
-	return 0xffffff;
-}
-
-void ui_theme_preview(int accent, int background)
-{
-	custom_accent = accent < 0 ? -1 : accent & 0xffffff;
-	custom_background = background < 0 ? -1 : background & 0xffffff;
+	g_return_if_fail((guint)which < UI_COLOR_COUNT);
+	custom[which] = rgb < 0 ? -1 : rgb & 0xffffff;
 	apply();
 }
 
@@ -368,19 +408,24 @@ void ui_theme_init(void)
 			if (len == strlen(palette_names[i]) &&
 			    !strcmp(name, palette_names[i]))
 				ui_palette = i;
-	/* Colors that no longer read well are ignored, never applied. */
-	custom_background = load_color("background-color");
-	if (custom_background >= 0) {
-		struct ui_surface_colors c = derive_surface(custom_background);
-
-		if (!readable_surface(&c))
-			custom_background = -1;
-	}
-	custom_accent = load_color("accent-color");
-	if (custom_accent >= 0 &&
-	    !accent_visible(custom_accent, custom_background))
-		custom_accent = -1;
+	/*
+	 * Colors that no longer read well are ignored, never applied. Each is
+	 * checked against the ones before it: background, accent, bubbles.
+	 */
+	for (int i = 0; i < UI_COLOR_COUNT; i++)
+		custom[i] = -1;
 	apply();
+	static const enum ui_color order[] = { UI_COLOR_BACKGROUND,
+					       UI_COLOR_ACCENT, UI_COLOR_SENT,
+					       UI_COLOR_RECEIVED };
+
+	for (guint i = 0; i < G_N_ELEMENTS(order); i++) {
+		int rgb = load_color(color_files[order[i]]);
+
+		if (rgb >= 0 && ui_theme_readable(order[i], rgb))
+			custom[order[i]] = rgb;
+		apply();
+	}
 }
 
 gboolean ui_theme_is_line(void)
@@ -441,63 +486,72 @@ static gboolean save_color(const char *name, int rgb, GError **error)
 	return save(name, value, error);
 }
 
+/*
+ * A new accent or background changes the text and links a received bubble
+ * carries; darken a custom one that no longer reads, so it is never dropped
+ * at the next start.
+ */
+static void keep_received_readable(void)
+{
+	int cr = custom[UI_COLOR_RECEIVED];
+	guint fixed;
+
+	if (cr < 0 || received_readable(cr))
+		return;
+	fixed = ui_theme_adjust(UI_COLOR_RECEIVED, cr);
+	if (save_color(color_files[UI_COLOR_RECEIVED], fixed, NULL))
+		custom[UI_COLOR_RECEIVED] = fixed;
+	apply();
+}
+
 gboolean ui_theme_set_palette(enum ui_palette palette, GError **error)
 {
 	g_return_val_if_fail((guint)palette < UI_PALETTE_COUNT, FALSE);
 	if (!save("accent", palette_names[palette], error))
 		return FALSE;
 	ui_palette = palette;
-	if (custom_accent >= 0) {
-		if (!forget("accent-color", error)) {
+	if (custom[UI_COLOR_ACCENT] >= 0) {
+		if (!forget(color_files[UI_COLOR_ACCENT], error)) {
 			apply();
 			return FALSE;
 		}
-		custom_accent = -1;
+		custom[UI_COLOR_ACCENT] = -1;
 	}
 	apply();
+	keep_received_readable();
 	return TRUE;
 }
 
-gboolean ui_theme_set_custom_accent(const char *hex, GError **error)
+gboolean ui_theme_set_custom(enum ui_color which, const char *hex,
+			     GError **error)
 {
+	static const char *const *const refusals[UI_COLOR_COUNT] = {
+		[UI_COLOR_ACCENT] = &hidden_accent,
+		[UI_COLOR_BACKGROUND] = &too_light,
+		[UI_COLOR_RECEIVED] = &dark_bubble,
+	};
 	guint rgb = 0;
 
+	g_return_val_if_fail((guint)which < UI_COLOR_COUNT, FALSE);
 	if (hex && !ui_theme_parse_hex(hex, &rgb, error))
 		return FALSE;
-	if (hex && !accent_visible(rgb, custom_background)) {
+	if (hex && !ui_theme_readable(which, rgb)) {
+		g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
+				    *refusals[which]);
+		return FALSE;
+	}
+	/* A new background must not hide the accent in use. */
+	if (which == UI_COLOR_BACKGROUND &&
+	    !accent_visible(UI_ACCENT, hex ? (int)rgb : -1)) {
 		g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
 				    hidden_accent);
 		return FALSE;
 	}
-	if (!save_color("accent-color", hex ? (int)rgb : -1, error))
+	if (!save_color(color_files[which], hex ? (int)rgb : -1, error))
 		return FALSE;
-	custom_accent = hex ? (int)rgb : -1;
+	custom[which] = hex ? (int)rgb : -1;
 	apply();
-	return TRUE;
-}
-
-gboolean ui_theme_set_custom_background(const char *hex, GError **error)
-{
-	guint rgb = UI_DEFAULT_BG;
-
-	if (hex && !ui_theme_parse_hex(hex, &rgb, error))
-		return FALSE;
-	struct ui_surface_colors c = derive_surface(rgb);
-
-	if (!readable_surface(&c)) {
-		g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
-				    too_light);
-		return FALSE;
-	}
-	if (!accent_visible(UI_ACCENT, hex ? (int)rgb : -1)) {
-		g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_INVAL,
-				    hidden_accent);
-		return FALSE;
-	}
-	if (!save_color("background-color", hex ? (int)rgb : -1, error))
-		return FALSE;
-	custom_background = hex ? (int)rgb : -1;
-	apply();
+	keep_received_readable();
 	return TRUE;
 }
 

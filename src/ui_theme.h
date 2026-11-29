@@ -82,10 +82,21 @@ extern struct ui_palette_colors ui_accent;
 #define UI_NAV_ACTIVE UI_ACCENT
 #define UI_NAV_HOVER UI_HOVER
 #define UI_CHAT_BG UI_PANEL
-#define UI_BUBBLE_IN UI_RAISED
-#define UI_BUBBLE_IN_INK UI_BODY
-#define UI_BUBBLE_OUT UI_ACCENT
-#define UI_BUBBLE_OUT_INK UI_ON_ACCENT
+
+/*
+ * LINE-layout bubbles. Sent bubbles follow the accent and received ones the
+ * raised surface, unless custom colors are set (enum ui_color).
+ */
+struct ui_bubble_colors {
+	guint out, out_ink, in, in_ink;
+};
+
+extern struct ui_bubble_colors ui_bubble;
+
+#define UI_BUBBLE_OUT (ui_bubble.out)
+#define UI_BUBBLE_OUT_INK (ui_bubble.out_ink)
+#define UI_BUBBLE_IN (ui_bubble.in)
+#define UI_BUBBLE_IN_INK (ui_bubble.in_ink)
 
 enum {
 	UI_SIDEBAR_MIN = 196,
@@ -102,34 +113,47 @@ gboolean ui_theme_toggle(GError **error);
 /* Picking a preset also drops a custom accent. */
 gboolean ui_theme_set_palette(enum ui_palette palette, GError **error);
 
+/* The colors that can be chosen in Appearance. */
+enum ui_color {
+	UI_COLOR_ACCENT,
+	UI_COLOR_BACKGROUND,
+	UI_COLOR_SENT,
+	UI_COLOR_RECEIVED,
+	UI_COLOR_COUNT
+};
+
 /*
- * Custom colors typed as hex in Appearance. ui_theme_parse_hex() accepts
- * "#RRGGBB", "RRGGBB", "#RGB" or "RGB" with optional surrounding spaces and
- * nothing else. The setters check that text and the accent stay readable,
- * save the color and apply it; NULL removes the custom color and goes back
- * to the preset. Error messages are English keys for _().
+ * ui_theme_parse_hex() accepts "#RRGGBB", "RRGGBB", "#RGB" or "RGB" with
+ * optional surrounding spaces and nothing else.
+ *
+ * ui_theme_set_custom() checks that text stays readable (see
+ * ui_theme_readable()), saves the color and applies it; NULL removes it and
+ * goes back to the preset. Error messages are English keys for _().
  */
 gboolean ui_theme_parse_hex(const char *text, guint *rgb, GError **error);
 void ui_theme_format_hex(guint rgb, char out[8]);
-gboolean ui_theme_set_custom_accent(const char *hex, GError **error);
-gboolean ui_theme_set_custom_background(const char *hex, GError **error);
+gboolean ui_theme_set_custom(enum ui_color which, const char *hex,
+			     GError **error);
 /* The saved custom color, or -1 when the preset is in use. */
-int ui_theme_custom_accent(void);
-int ui_theme_custom_background(void);
+int ui_theme_custom(enum ui_color which);
 /*
- * For the color picker: whether a background keeps text readable, the
- * nearest readable background (darkened, same hue), and the nearest accent
- * that stands out on the background in use (lightened).
+ * Whether a color would be accepted against the colors in use: an accent
+ * that stands out on the background, a background or received bubble that
+ * keeps its light text readable. Any sent bubble color reads, since its
+ * text switches between dark and light.
  */
-gboolean ui_theme_background_readable(guint rgb);
-guint ui_theme_readable_background(guint rgb);
-guint ui_theme_visible_accent(guint rgb);
+gboolean ui_theme_readable(enum ui_color which, guint rgb);
 /*
- * Shows colors at once without saving them, while a picker is dragged; -1
- * is the preset. Pass colors from the two functions above, then save with
- * the setters or restore the saved ones.
+ * For the color picker: the nearest accepted color, lightening an accent
+ * and darkening a background or received bubble, keeping the hue.
  */
-void ui_theme_preview(int accent, int background);
+guint ui_theme_adjust(enum ui_color which, guint rgb);
+/*
+ * Shows a color at once without saving it, while a picker is dragged; -1
+ * is the preset. Pass a color from ui_theme_adjust(), then save it with
+ * ui_theme_set_custom() or put back what ui_theme_custom() said.
+ */
+void ui_theme_preview(enum ui_color which, int rgb);
 /* WCAG 2 contrast ratio between two colors, from 1 to 21. */
 double ui_theme_contrast(guint a, guint b);
 
