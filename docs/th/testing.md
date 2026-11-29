@@ -19,7 +19,7 @@ make build/test-liff            # build ตัวเดียว
 
 บางเทสต์ต้องใช้เครื่องมือเพิ่มตอนรัน
 
-- FFmpeg (`ffmpeg`, `ffprobe`) สำหรับ `test-video-record`, `test-video-play`, `test-media-player` และกรณีวิดีโอของ `test-ui-image-overlay`
+- libmpv สำหรับ `test-media-player` และกรณีวิดีโอของ `test-ui-image-overlay` และ FFmpeg (`ffmpeg`, `ffprobe`) สำหรับ `test-video-record`, `test-video-play`, `test-media-player` และกรณีวิดีโอของ `test-ui-image-overlay`
 - ไดรเวอร์วิดีโอ dummy ของ SDL สำหรับเทสต์ UI (เทสต์ตั้งค่าเอง)
 
 ## วิดีโอกลุ่มและการแชร์หน้าจอ
@@ -86,7 +86,7 @@ python3 tests/group_media_apk.py --execute-presentation-codec "/path/to/LINE-26.
 | `test-denoise` | `call_denoise.c` | RNNoise กับเสียงสังเคราะห์ |
 | `test-video-record` | `video_record.c` | อัดภาพและเสียงสังเคราะห์ ตรวจด้วย ffprobe การยกเลิก การเก็บกวาด |
 | `test-video-play` | `video_play.c` | การจัดการโปรเซสเล่นวิดีโอ |
-| `test-media-player` | `media_player.c` | การถอดรหัสด้วยซอฟต์แวร์เป็น I420 เสียง การหยุดชั่วคราว การเลื่อนตำแหน่ง จุดจบของคลิป การย่อเป็น 1920 × 1080 การหมุนภาพ และไฟล์เสีย |
+| `test-media-player` | `media_player.c` | libmpv ที่ถอดรหัสด้วยซอฟต์แวร์และส่งเสียงไปยังเอาต์พุตว่าง (`LINE_VIDEO_AO=null`): ภาพเป็น I420 เสียง การหยุดชั่วคราว การเลื่อนตำแหน่ง จุดจบของคลิปและการเล่นซ้ำ การย่อเป็น 1920 × 1080 คลิปจากโทรศัพท์ที่หมุนให้ตั้งตรง ไฟล์เสีย descriptor ที่ไม่ถูกต้อง และคลิปที่เสียงเริ่มหลังภาพหนึ่งวินาทียังเล่นจนจบ |
 | `test-profile-image` | `profile_image.c` | การครอป การย่อ ความโปร่งใส ผลลัพธ์ JPEG |
 | `test-clipboard-paste` | `clipboard_paste.c` | การเตรียมรูปที่วาง |
 | `test-qr-scan` | `qr_scan.c` | การโหลด ZBar และการถอดรหัส (ห่อ `dlopen`) |

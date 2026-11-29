@@ -76,6 +76,9 @@ static void open_device(void)
 	};
 
 	snd.device = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+	/* Hints are global: video and call sound are not event sounds. */
+	SDL_ResetHint("SDL_AUDIO_DEVICE_STREAM_NAME");
+	SDL_ResetHint("SDL_AUDIO_DEVICE_STREAM_ROLE");
 	if (!snd.device) {
 		g_debug("No audio for sounds: %s", SDL_GetError());
 		snd.failed = TRUE;

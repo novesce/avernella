@@ -5,6 +5,7 @@
 #include "ui_private.h"
 #include "ui_sounds.h"
 #include <fcntl.h>
+#include <gmodule.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -18,7 +19,8 @@ static SDL_Surface *capture;
 static gboolean capture_next;
 void __real_SDL_RenderPresent(SDL_Renderer *renderer);
 
-void __wrap_SDL_RenderPresent(SDL_Renderer *renderer)
+/* Exported: libmpv calls SDL_RenderPresent too. */
+G_MODULE_EXPORT void __wrap_SDL_RenderPresent(SDL_Renderer *renderer)
 {
 	if (capture_next) {
 		int w, h;

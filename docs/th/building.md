@@ -39,7 +39,7 @@
 | ZBar | `libzbar.so.0` ตอนรัน โหลดด้วย `dlopen` ใน [`qr_scan.c`](../../src/qr_scan.c) | ใช้ **Read QR image** ไม่ได้ |
 | เข้ารหัสและถอดรหัส VP8 สำหรับวิดีโอคอลด้วยฮาร์ดแวร์ | header ของ FFmpeg สำหรับ `libavcodec` และ `libavutil` (บน Ubuntu คือ `libavcodec-dev libavutil-dev` และบน Arch คือ `ffmpeg`) | แอปใช้ libvpx บน CPU ตั้ง `CALL_HWCODECS=0` เพื่อปิดการใช้ FFmpeg สำหรับวิดีโอคอล ตัวเลือกเดิม `CALL_HWDECODE=0` ยังใช้ได้ |
 | ตัวเข้ารหัส VP8 บน Jetson | บน AArch64 ระบบบิลด์จะตรวจหา `gstreamer-app-1.0` และ `gstreamer-video-1.0` ส่วน Jetson Nano และ TX2 ต้องมีปลั๊กอิน `nvvidconv` และ `nvv4l2vp8enc` ของ JetPack | ตั้ง `CALL_VP8_JETSON=0` เพื่อบิลด์โดยปิดส่วนนี้ |
-| เครื่องเล่นวิดีโอในแอป | `libavformat`, `libavcodec`, `libavutil`, `libswscale`, `libswresample` (Ubuntu `libavformat-dev libswscale-dev libswresample-dev`, Arch `ffmpeg`) | ไฟล์วิดีโอเปิดในหน้าต่าง `ffplay` แทน ตั้ง `MEDIA_PLAYER=0` เพื่อบิลด์โดยไม่มีเครื่องเล่น |
+| เครื่องเล่นวิดีโอในแอป | `mpv`, `libswscale`, `libavutil` (Ubuntu `libmpv-dev libswscale-dev`, Arch `mpv`) | ไฟล์วิดีโอเปิดในหน้าต่าง `ffplay` แทน ตั้ง `MEDIA_PLAYER=0` เพื่อบิลด์โดยไม่มีเครื่องเล่น |
 | FFmpeg | โปรแกรม `ffmpeg`, `ffplay`, `ffprobe` | อัดคลิปจากกล้องไม่ได้ และเทสต์การอัดและเครื่องเล่นจะข้ามหรือล้มเหลว ถ้าไม่มีไลบรารีด้านบนก็เล่นวิดีโอไม่ได้ |
 | XDG desktop portal | `xdg-desktop-portal` พร้อมแบ็กเอนด์ของเดสก์ท็อป | ตัวเลือกไฟล์แนบ การจับภาพหน้าจอ และการแชร์หน้าจอจะใช้ไม่ได้ |
 
@@ -212,7 +212,8 @@ make install PREFIX=$HOME/.local     # ติดตั้งเฉพาะผ�
 | `LINE_SHARE_WIDTH`, `LINE_SHARE_HEIGHT`, `LINE_SHARE_FPS`, `LINE_SHARE_KBPS` | เพดานของการจับและเข้ารหัสภาพตอนแชร์หน้าจอ |
 | `LINE_SHARE_TRANSPORT=presentation` | ส่งการแชร์หน้าจอเป็น presentation ผ่าน PDTP แบบเนทีฟแทนการส่งในสตรีมวิดีโอ (ทดลอง) |
 | `LINE_DISABLE_TRAY=1` | ปิดหน้าต่างแล้วออกจากโปรแกรมทันที แทนการซ่อนไว้ใน tray |
-| `LINE_VIDEO_HWDEC=0` | เครื่องเล่นวิดีโอถอดรหัสด้วยซอฟต์แวร์แทน VA-API หรือ NVDEC |
+| `LINE_VIDEO_HWDEC=0` | เครื่องเล่นวิดีโอถอดรหัสด้วยซอฟต์แวร์แทน VA-API หรือ NVDEC ค่าอื่นคือชื่อตัวถอดรหัสของ mpv เช่น `vaapi-copy` หรือ `nvdec-copy` |
+| `LINE_VIDEO_AO=null` | เครื่องเล่นวิดีโอส่งเสียงไปยังเอาต์พุตว่างของ mpv (ใช้ในเทสต์) |
 | `LINE_SAVE_DIALOG=builtin` | บันทึกไฟล์ผ่านหน้าต่างเลือกโฟลเดอร์ของ Avernella แทนของเดสก์ท็อป |
 | `LINE_REDUCE_MOTION=1` | ปิดแอนิเมชัน (มีผลเหนือการตั้งค่าของเดสก์ท็อป) |
 | `AVERNELLA_MAX_FPS=<n>` | จำกัดอัตราการวาดใหม่ เช่น `30` บนเครื่องรุ่นเก่า |

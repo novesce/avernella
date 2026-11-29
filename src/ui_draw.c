@@ -5091,6 +5091,29 @@ void ui_draw_icon(Rect r, enum ui_icon icon, guint ink)
 		line(x + 4.5, y + 9, x + 19.5, y + 9, ink, 2.2);
 		line(x + 3.5, y + 15, x + 18.5, y + 15, ink, 2.2);
 		break;
+	case UI_ICON_FULLSCREEN:
+	case UI_ICON_WINDOWED: {
+		/* Four corners, pointing out to enlarge and in to shrink. */
+		double in = icon == UI_ICON_WINDOWED ? 4.5 : 0;
+
+		cairo_new_path(cr);
+		cairo_set_line_width(cr, 2);
+		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+		cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+		for (int i = 0; i < 4; i++) {
+			double sx = i & 1 ? -1 : 1, sy = i & 2 ? -1 : 1;
+			double cx = x + 12 - sx * 7.5, cy = y + 12 - sy * 7.5;
+			double tx = cx + sx * in, ty = cy + sy * in;
+
+			cairo_move_to(cr, tx, ty + sy * (in ? -4.5 : 4.5));
+			cairo_line_to(cr, tx, ty);
+			cairo_line_to(cr, tx + sx * (in ? -4.5 : 4.5), ty);
+		}
+		cairo_stroke(cr);
+		cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+		cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
+		break;
+	}
 	}
 }
 

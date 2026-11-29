@@ -208,7 +208,8 @@ static struct {
 	gboolean player_muted;
 	gint64 player_seeked;
 	Rect player_play, player_bar, player_mute, player_volume, player_close,
-		player_save, player_video;
+		player_save, player_video, player_full;
+	gboolean player_fullscreen; /* the player made the window fill it */
 #endif
 	char *recorded, *call_error, *call_note;
 	enum line_media_reception reception;
@@ -261,9 +262,9 @@ static struct {
 
 /* Presenters re-upload a video slot when its generation changes. */
 static uint64_t picture_generation;
-static gboolean player_visible(void);
 static void stop_player(void);
 #if LINE_MEDIA_PLAYER
+static gboolean player_visible(void);
 static gboolean play_in_app(int fd, gboolean review);
 static gboolean player_input(SDL_Event *e);
 static void player_update(void);
@@ -5526,8 +5527,26 @@ static void clear_player_frame(void)
 	m.player_frame = (struct call_picture){ 0 };
 }
 
+static void player_set_fullscreen(gboolean on)
+{
+	if (on == m.player_fullscreen)
+		return;
+	if (on && (SDL_GetWindowFlags(ui.window) & SDL_WINDOW_FULLSCREEN))
+		return;
+	if (SDL_SetWindowFullscreen(
+		    ui.window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) < 0) {
+		if (on)
+			ui_status(_(
+				"Full screen is unavailable on this display."));
+		return;
+	}
+	m.player_fullscreen = on;
+	ui.dirty = TRUE;
+}
+
 static void stop_player(void)
 {
+	player_set_fullscreen(FALSE);
 	g_clear_pointer(&m.player, line_player_free);
 	clear_player_frame();
 	m.player_seen = 0;
@@ -5575,6 +5594,9 @@ static gboolean play_in_app(int fd, gboolean review)
 	}
 	m.play_review = review;
 	m.play_overlay = m.serial;
+	/* Each video starts at full volume, so a stray scroll does not last. */
+	m.player_quiet = 0;
+	m.player_muted = FALSE;
 	apply_player_volume();
 	set(&m.note, NULL);
 	SDL_StopTextInput();
@@ -5673,23 +5695,47 @@ static double bar_fraction(Rect bar, int x)
 	return bar.w > 0 ? CLAMP((double)(x - bar.x) / bar.w, 0, 1) : 0;
 }
 
-static void draw_track(Rect bar, double fraction, gboolean active)
+/*
+ * The player is a dark full-window viewer laid out like Telegram Desktop's:
+ * title, Save and Close along the top, the picture in the middle and one
+ * 480 x 72 control panel centered below it. The play button sits at the
+ * top of the panel, volume to its left and full screen to its right, with
+ * the seek bar under them between the time played and the time left. Video
+ * presenters draw above the canvas, so the panel sits under the picture
+ * rather than over it. The colors stay dark in both themes.
+ */
+enum {
+	PLAYER_BG = 0x0b0b0b,
+	PLAYER_PANEL = 0x1f1f1f,
+	PLAYER_HOVER = 0x3a3a3a,
+	PLAYER_INK = 0xd6d6d6,
+	PLAYER_INK_OVER = 0xffffff,
+	PLAYER_TRACK = 0x5c5c5c,
+	PLAYER_PANEL_W = 480,
+	PLAYER_PANEL_H = 72,
+	PLAYER_TOP_H = 56,
+	PLAYER_MARGIN = 16
+};
+
+static void draw_track(Rect bar, double fraction, gboolean handle)
 {
 	int fill = (int)lround(bar.w * CLAMP(fraction, 0, 1));
-	Rect track = { bar.x, bar.y + bar.h / 2 - 2, bar.w, 4 };
+	int mid = bar.y + bar.h / 2;
 
-	ui_draw_rounded(track, 2, UI_LINE);
-	ui_draw_rounded((Rect){ track.x, track.y, fill, 4 }, 2, UI_ACCENT);
-	ui_draw_rounded((Rect){ bar.x + fill - 6, bar.y + bar.h / 2 - 6, 12,
-				12 },
-			6, active ? UI_HEADING : UI_ACCENT);
+	ui_draw_rounded((Rect){ bar.x, mid - 1, bar.w, 3 }, 1, PLAYER_TRACK);
+	ui_draw_rounded((Rect){ bar.x, mid - 1, fill, 3 }, 1, PLAYER_INK_OVER);
+	if (handle)
+		ui_draw_rounded((Rect){ bar.x + fill - 6, mid - 6, 12, 12 }, 6,
+				PLAYER_INK_OVER);
 }
 
 static void control_button(Rect r, enum ui_icon icon)
 {
-	if (at(r, ui.hover_x, ui.hover_y))
-		ui_draw_rounded(r, 6, UI_HOVER);
-	ui_draw_icon(r, icon, UI_HEADING);
+	gboolean over = at(r, ui.hover_x, ui.hover_y);
+
+	if (over)
+		ui_draw_rounded(r, MIN(r.w, r.h) / 2, PLAYER_HOVER);
+	ui_draw_icon(r, icon, over ? PLAYER_INK_OVER : PLAYER_INK);
 }
 
 static void draw_player(void)
@@ -5700,76 +5746,105 @@ static void draw_player(void)
 	g_free(st.error);
 	if (m.player_drag == 1)
 		st.position = m.player_scrub * st.duration;
-	int w = MIN(1100, ui.width - 24), h = MIN(760, ui.height - 24);
-	int x = (ui.width - w) / 2, y = (ui.height - h) / 2;
-	int bar_y = y + h - 52;
+	/* The desktop may have left full screen on its own. */
+	if (!(SDL_GetWindowFlags(ui.window) & SDL_WINDOW_FULLSCREEN))
+		m.player_fullscreen = FALSE;
+	int pw = MIN(PLAYER_PANEL_W, ui.width - 2 * PLAYER_MARGIN);
+	int px = (ui.width - pw) / 2;
+	int py = ui.height - PLAYER_PANEL_H - PLAYER_MARGIN;
 
-	m.dialog = (Rect){ x, y, w, h };
+	m.dialog = (Rect){ 0, 0, ui.width, ui.height };
 	m.items = m.up = m.primary = m.secondary = m.third = (Rect){ 0 };
-	ui_scrim();
-	ui_draw_box(m.dialog, UI_DIALOG);
-	m.player_close = (Rect){ x + w - 44, y + 10, 32, 32 };
+	ui_draw_box(m.dialog, PLAYER_BG);
+
+	/* Title, Save and Close */
+	m.player_close = (Rect){ ui.width - 48, 10, 36, 36 };
 	control_button(m.player_close, UI_ICON_CLOSE);
 	m.player_save = (Rect){ 0 };
 	if (m.mode == PLAY_VIDEO && m.row) {
 		const char *save = _("Save video");
-		int sw = ui_text_width(save, 14, 600) + 32;
+		int sw = ui_text_width(save, 13, 600) + 28;
 
-		m.player_save =
-			(Rect){ m.player_close.x - sw - 10, y + 10, sw, 32 };
-		ui_draw_button(m.player_save, save, FALSE);
+		m.player_save = (Rect){ m.player_close.x - sw - 8, 12, sw, 32 };
+		ui_draw_rounded(m.player_save, 16,
+				at(m.player_save, ui.hover_x, ui.hover_y) ?
+					PLAYER_HOVER :
+					PLAYER_PANEL);
+		ui_draw_centered(save, m.player_save, 13, 600, PLAYER_INK_OVER);
 	}
+	int title_end = m.player_save.w ? m.player_save.x : m.player_close.x;
+
 	ui_draw_label(m.mode == PLAY_VIDEO ? _("Play video") : m.title,
-		      (Rect){ x + 16, y + 14,
-			      MAX(0, (m.player_save.w ? m.player_save.x :
-							m.player_close.x) -
-					     x - 28),
-			      28 },
-		      17, 700, UI_HEADING, FALSE);
-	m.player_video = (Rect){ x + 12, y + 52, w - 24, bar_y - y - 60 };
-	ui_draw_box(m.player_video, 0x000000);
+		      (Rect){ PLAYER_MARGIN, 16,
+			      MAX(0, title_end - 2 * PLAYER_MARGIN), 24 },
+		      16, 600, PLAYER_INK_OVER, FALSE);
+
+	/* The picture */
+	m.player_video = (Rect){ PLAYER_MARGIN, PLAYER_TOP_H,
+				 ui.width - 2 * PLAYER_MARGIN,
+				 MAX(0, py - 12 - PLAYER_TOP_H) };
 	if (has_picture(&m.player_frame))
 		draw_call_frame(&m.player_frame, m.player_video);
 	else if (!st.ready)
 		ui_draw_centered(_("Loading…"), m.player_video, 15, 500,
-				 UI_MUTED);
+				 PLAYER_INK);
 	else if (!st.video)
 		ui_draw_centered(_("Audio only"), m.player_video, 15, 500,
-				 UI_MUTED);
-	/* Play, time, seek bar, then mute and volume. */
-	m.player_play = (Rect){ x + 12, bar_y + 6, 40, 40 };
+				 PLAYER_INK);
+
+	/* The panel */
+	Rect panel = { px, py, pw, PLAYER_PANEL_H };
+	gboolean over_panel = at(panel, ui.hover_x, ui.hover_y);
+
+	ui_draw_rounded(panel, 12, PLAYER_PANEL);
+	m.player_play = (Rect){ px + (pw - 40) / 2, py + 2, 40, 40 };
 	control_button(m.player_play,
 		       st.paused || st.ended ? UI_ICON_PLAY : UI_ICON_PAUSE);
-	char now[24], total[24];
-
-	format_time(now, sizeof(now), st.position);
-	format_time(total, sizeof(total), st.duration);
-	g_autofree char *clock =
-		st.duration > 0 ? g_strdup_printf("%s / %s", now, total) :
-				  g_strdup(now);
-	int clock_w = ui_text_width(clock, 13, 500) + 8;
-
-	ui_draw_label(clock, (Rect){ x + 60, bar_y + 17, clock_w, 20 }, 13, 500,
-		      UI_MUTED, FALSE);
-	int volume_w = MIN(96, w / 8);
-
-	m.player_volume =
-		(Rect){ x + w - 16 - volume_w, bar_y + 10, volume_w, 32 };
-	m.player_mute = (Rect){ m.player_volume.x - 44, bar_y + 8, 36, 36 };
+	m.player_mute = (Rect){ px + 6, py + 6, 32, 32 };
 	control_button(m.player_mute, m.player_muted || m.player_quiet >= 1 ?
 					      UI_ICON_MUTED :
 					      UI_ICON_VOLUME);
-	draw_track(m.player_volume, m.player_muted ? 0 : 1 - m.player_quiet,
-		   m.player_drag == 2);
-	int seek_x = x + 60 + clock_w + 12;
+	/* A narrow panel keeps the toggle and drops the slider. */
+	m.player_volume = (Rect){ 0 };
+	if (pw >= 320) {
+		m.player_volume = (Rect){ m.player_mute.x + 32 + 3, py + 12,
+					  MIN(75, m.player_play.x - px - 47),
+					  20 };
+		draw_track(m.player_volume,
+			   m.player_muted ? 0 : 1 - m.player_quiet,
+			   m.player_drag == 2 ||
+				   at(m.player_volume, ui.hover_x, ui.hover_y));
+	}
+	m.player_full = (Rect){ px + pw - 38, py + 6, 32, 32 };
+	control_button(m.player_full, m.player_fullscreen ? UI_ICON_WINDOWED :
+							    UI_ICON_FULLSCREEN);
 
-	m.player_bar = (Rect){ seek_x, bar_y + 10,
-			       MAX(0, m.player_mute.x - 16 - seek_x), 32 };
-	if (st.duration > 0)
+	/* Time played, the seek bar and time left */
+	char played[24], left[24];
+
+	format_time(played, sizeof(played), st.position);
+	left[0] = '-';
+	format_time(left + 1, sizeof(left) - 1,
+		    MAX(0, st.duration - st.position));
+	int played_w = ui_text_width(played, 12, 600);
+	int left_w = st.duration > 0 ? ui_text_width(left, 12, 600) : 0;
+	int text_y = py + 46;
+
+	ui_draw_label(played, (Rect){ px + 14, text_y, played_w + 4, 18 }, 12,
+		      600, PLAYER_INK, FALSE);
+	m.player_bar = (Rect){ 0 };
+	if (st.duration > 0) {
+		ui_draw_label(left,
+			      (Rect){ px + pw - 14 - left_w, text_y, left_w + 4,
+				      18 },
+			      12, 600, PLAYER_INK, FALSE);
+		int bx = px + 24 + played_w;
+
+		m.player_bar = (Rect){ bx, py + 46,
+				       MAX(0, px + pw - 24 - left_w - bx), 18 };
 		draw_track(m.player_bar, st.position / st.duration,
-			   m.player_drag == 1);
-	else
-		m.player_bar = (Rect){ 0 };
+			   m.player_drag == 1 || over_panel);
+	}
 }
 
 static void player_toggle(void)
@@ -5819,8 +5894,16 @@ static gboolean player_key(const SDL_KeyboardEvent *k)
 {
 	switch (k->keysym.sym) {
 	case SDLK_ESCAPE:
-		if (!k->repeat)
+		if (k->repeat)
+			break;
+		if (m.player_fullscreen)
+			player_set_fullscreen(FALSE);
+		else
 			close_player();
+		break;
+	case SDLK_f:
+		if (!k->repeat)
+			player_set_fullscreen(!m.player_fullscreen);
 		break;
 	case SDLK_SPACE:
 	case SDLK_k:
@@ -5910,9 +5993,15 @@ static gboolean player_input(SDL_Event *e)
 	} else if (at(m.player_save, x, y)) {
 		stop_player();
 		open_picker(TRUE, m.row, FALSE);
-	} else if (at(m.player_play, x, y) ||
-		   (at(m.player_video, x, y) && e->button.clicks == 1)) {
+	} else if (at(m.player_play, x, y)) {
 		player_toggle();
+	} else if (at(m.player_video, x, y)) {
+		/* One click pauses; a double click undoes it and fills. */
+		player_toggle();
+		if (e->button.clicks == 2)
+			player_set_fullscreen(!m.player_fullscreen);
+	} else if (at(m.player_full, x, y)) {
+		player_set_fullscreen(!m.player_fullscreen);
 	} else if (at(m.player_mute, x, y)) {
 		m.player_muted = !m.player_muted;
 		if (!m.player_muted && m.player_quiet >= 1)
@@ -5933,11 +6022,6 @@ static gboolean player_input(SDL_Event *e)
 	return TRUE;
 }
 #else
-static gboolean player_visible(void)
-{
-	return FALSE;
-}
-
 static void stop_player(void)
 {
 }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media_player.h"
-#include <SDL.h>
 #include <fcntl.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
@@ -278,9 +277,10 @@ static void keeps_phone_rotation(struct fixture *f, gconstpointer data)
 
 	wait_for(p, has_picture);
 	g_assert_true(line_player_take_picture(p, 0, &pic));
-	g_assert_cmpuint(pic.width, ==, 160);
-	/* Counter-clockwise 90 is 270 clockwise, as the presenters take it. */
-	g_assert_cmpuint(pic.rotation, ==, 270);
+	/* mpv turns the picture upright before the presenters see it. */
+	g_assert_cmpuint(pic.width, ==, 120);
+	g_assert_cmpuint(pic.height, ==, 160);
+	g_assert_cmpuint(pic.rotation, ==, 0);
 	g_bytes_unref(pic.pixels);
 	line_player_free(p);
 }
@@ -295,6 +295,39 @@ static void rejects_garbage(struct fixture *f, gconstpointer data)
 	LinePlayer *p = open_clip(path);
 
 	wait_for(p, has_failed);
+	line_player_free(p);
+}
+
+/*
+ * Sound that starts well after the picture, as in clips whose audio track
+ * begins late, must not upset the clock: the video still plays to its end.
+ */
+static void plays_late_sound(struct fixture *f, gconstpointer data)
+{
+	static const char *const args[] = {
+		"-f",	      "lavfi",
+		"-i",	      "testsrc2=size=160x120:rate=30:duration=2",
+		"-itsoffset", "1",
+		"-f",	      "lavfi",
+		"-i",	      "sine=f=440:sample_rate=48000:duration=1",
+		"-c:v",	      "mpeg4",
+		"-c:a",	      "aac",
+		NULL
+	};
+	g_autofree char *path = make_clip(f->dir, "late.mp4", args);
+	struct line_player_status st;
+
+	(void)data;
+	if (!path) {
+		g_test_skip("ffmpeg is not installed");
+		return;
+	}
+	LinePlayer *p = open_clip(path);
+
+	wait_for(p, has_ended);
+	line_player_status(p, &st);
+	g_assert_true(isfinite(st.position));
+	g_assert_cmpfloat(st.position, >=, 1.9);
 	line_player_free(p);
 }
 
@@ -314,8 +347,9 @@ int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	/* No sound card in tests; software decoding for exact results. */
-	g_setenv("SDL_AUDIODRIVER", "dummy", TRUE);
 	g_setenv("LINE_VIDEO_HWDEC", "0", TRUE);
+	/* mpv's null sound output, not the desktop's. */
+	g_setenv("LINE_VIDEO_AO", "null", TRUE);
 	g_test_add("/player/plays-video-and-sound", struct fixture, NULL, setup,
 		   plays_video_and_sound, teardown);
 	g_test_add("/player/pauses-and-seeks", struct fixture, NULL, setup,
@@ -326,10 +360,9 @@ int main(int argc, char **argv)
 		   keeps_phone_rotation, teardown);
 	g_test_add("/player/rejects-garbage", struct fixture, NULL, setup,
 		   rejects_garbage, teardown);
+	g_test_add("/player/plays-late-sound", struct fixture, NULL, setup,
+		   plays_late_sound, teardown);
 	g_test_add_func("/player/rejects-bad-descriptors",
 			rejects_bad_descriptors);
-	int result = g_test_run();
-
-	SDL_Quit();
-	return result;
+	return g_test_run();
 }

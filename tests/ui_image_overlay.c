@@ -293,6 +293,7 @@ static void video_player(void)
 				   &status, NULL));
 	g_assert_true(g_spawn_check_wait_status(status, NULL));
 	g_setenv("SDL_AUDIODRIVER", "dummy", TRUE);
+	g_setenv("LINE_VIDEO_AO", "null", TRUE);
 	g_setenv("LINE_VIDEO_HWDEC", "0", TRUE);
 	start_fixture();
 	json_object_put(ui.history);

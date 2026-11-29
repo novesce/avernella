@@ -103,9 +103,9 @@ endif
 SOURCES += chat_lists shared_content ui_chat_lists ui_chat_tools ui_shared_content ui_notifications screenshot
 SOURCES += ui_instance ui_tray ui_window file_chooser ui_logo video_play talk_sync flex_asset ui_flex qr_scan profile_image ui_profile rich_message clipboard_paste
 SOURCES += liff liff_url ui_liff chiptune ui_sounds call_denoise ui_gpu_scroll ui_gpu ui_theme ui_lang
-# The in-app media player decodes with FFmpeg's libraries. Without them,
-# video attachments open in an external ffplay window instead.
-MEDIA_PLAYER_PKGS = libavformat libavcodec libavutil libswscale libswresample
+# The in-app media player plays through libmpv and converts its frames with
+# libswscale. Without them, video attachments open in an ffplay window.
+MEDIA_PLAYER_PKGS = mpv libswscale libavutil
 MEDIA_PLAYER ?= $(shell pkg-config --exists $(MEDIA_PLAYER_PKGS) && echo 1 || echo 0)
 ifeq ($(MEDIA_PLAYER),1)
 SOURCES += media_player

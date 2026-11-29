@@ -3,6 +3,7 @@
 #include "ui_private.h"
 #include "ui_gpu.h"
 #include "ui_motion.h"
+#include <gmodule.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,7 +14,8 @@ static int capture_pitch;
 
 void __real_SDL_RenderPresent(SDL_Renderer *renderer);
 
-void __wrap_SDL_RenderPresent(SDL_Renderer *renderer)
+/* Exported: libmpv calls SDL_RenderPresent too. */
+G_MODULE_EXPORT void __wrap_SDL_RenderPresent(SDL_Renderer *renderer)
 {
 	if (capture) {
 		g_assert_cmpint(SDL_RenderReadPixels(renderer, NULL,

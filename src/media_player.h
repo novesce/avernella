@@ -4,10 +4,10 @@
 #include <stdint.h>
 
 /*
- * The in-app video player. One thread demuxes and decodes with libavformat
- * and libavcodec, using VA-API or NVDEC (CUDA) when the driver offers it and
- * software decoding otherwise. Pictures become tightly packed BT.601 I420 for
- * the same presenters as call video. Sound goes to an SDL audio device.
+ * The in-app video player on libmpv: mpv decodes, with VA-API or NVDEC when
+ * the driver offers it, plays the sound and keeps the picture in step with
+ * it. Pictures become tightly packed BT.601 I420 for the same presenters as
+ * call video, already turned the right way up.
  */
 typedef struct line_player LinePlayer;
 
@@ -31,7 +31,7 @@ struct line_player_status {
  */
 LinePlayer *line_player_open(int fd, guint gpu_vendor, void (*wake)(gpointer),
 			     gpointer data, GError **error);
-/* Stops, joins and closes the audio device. Not from wake(). */
+/* Stops mpv and joins the player threads. Not from wake(). */
 void line_player_free(LinePlayer *player);
 
 void line_player_set_paused(LinePlayer *player, gboolean paused);

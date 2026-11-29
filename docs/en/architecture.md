@@ -61,7 +61,7 @@ It never opens a connection to LINE's RPC servers. Everything it needs from LINE
 | `line-tray` | [`ui_tray.c`](../../src/ui_tray.c) | Runs the StatusNotifierItem D-Bus service |
 | `line-notify` | [`ui_notifications.c`](../../src/ui_notifications.c) | Sends one desktop notification |
 | `line-screenshot` | `ui_media_screenshot()` | Waits for the screenshot portal |
-| `line-player`, `line-player-clock` | [`media_player.c`](../../src/media_player.c) | Demux and decode a video attachment; show each picture on time. Without the FFmpeg libraries, `line-player` in [`video_play.c`](../../src/video_play.c) watches an `ffplay` child process instead |
+| `line-player`, `line-player-render` | [`media_player.c`](../../src/media_player.c) | Follow libmpv's events for a video attachment; draw each frame mpv hands over and turn it into I420. Without libmpv, `line-player` in [`video_play.c`](../../src/video_play.c) watches an `ffplay` child process instead |
 | `camera-recorder` | [`video_record.c`](../../src/video_record.c) | Watches an `ffmpeg` recording |
 
 Helper threads never touch interface state. They hand results back by pushing an SDL user event, and the main thread applies them.
@@ -270,7 +270,7 @@ Avernella was called *kitatide* before, and started from *line-linux*. Their fil
 | Camera (V4L2) and pixel conversion | `camera.c`, `camera_pixels.c` |
 | Screen capture (portal and PipeWire) | `screencast.c` |
 | Desktop screenshot portal | `screenshot.c` |
-| Camera video messages, video playback | `video_record.c`, `video_play.c` |
+| Camera video messages, video playback | `video_record.c`, `video_play.c`, `media_player.c` |
 | Clipboard picture paste | `clipboard_paste.c` |
 | QR image reading (ZBar, loaded on demand) | `qr_scan.c` |
 | NES sound chip synth | `chiptune.c` |

@@ -19,7 +19,7 @@ make build/test-liff            # build one test
 
 Some tests need extra tools at run time:
 
-- FFmpeg (`ffmpeg`, `ffprobe`) for `test-video-record`, `test-video-play`, `test-media-player` and the video case of `test-ui-image-overlay`.
+- libmpv for `test-media-player` and the video case of `test-ui-image-overlay`, and FFmpeg (`ffmpeg`, `ffprobe`) for `test-video-record`, `test-video-play`, `test-media-player` and the video case of `test-ui-image-overlay`.
 - SDL's dummy video driver for the UI tests (they set it themselves).
 
 ## Group video and screen sharing
@@ -100,7 +100,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-denoise` | `call_denoise.c` | RNNoise on synthetic audio |
 | `test-video-record` | `video_record.c` | Recording a generated picture and tone, checked with ffprobe, cancellation, cleanup |
 | `test-video-play` | `video_play.c` | Playback process handling |
-| `test-media-player` | `media_player.c` | Software decoding to I420, sound, pause, seeking, the end of a clip, scaling to 1920 × 1080, display rotation, damaged files |
+| `test-media-player` | `media_player.c` | libmpv with software decoding and its null sound output (`LINE_VIDEO_AO=null`): pictures in I420, sound, pause, seeking, the end of a clip and playing again, scaling to 1920 × 1080, a phone clip turned upright, damaged files, bad descriptors, and a clip whose sound starts a second after its picture still plays to the end |
 | `test-profile-image` | `profile_image.c` | Crop, scale, transparency, JPEG output |
 | `test-clipboard-paste` | `clipboard_paste.c` | Picture paste staging |
 | `test-qr-scan` | `qr_scan.c` | ZBar loading and decoding (wrapped `dlopen`) |

@@ -149,7 +149,9 @@ enum ui_icon {
 	UI_ICON_PLAY,
 	UI_ICON_PAUSE,
 	UI_ICON_VOLUME,
-	UI_ICON_MUTED
+	UI_ICON_MUTED,
+	UI_ICON_FULLSCREEN,
+	UI_ICON_WINDOWED
 };
 /* Overlay layers the profile module owns; popovers dim nothing behind. */
 enum {
