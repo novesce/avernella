@@ -259,6 +259,38 @@ static void drag_select(void)
 	drag_select_from(TRUE);
 }
 
+/*
+ * A press need not land on a glyph: around a one-line message the band
+ * that starts a selection is the text's height plus a margin above and
+ * below, and a drag from its edge selects from the nearest character.
+ */
+static void near_miss(void)
+{
+	int x = 0, y = 0, top, bottom;
+
+	fill_history(4);
+	ui.unread_count = 0;
+	ui_draw();
+	const char *found = find_text_from(FALSE, &x, &y);
+
+	g_assert_nonnull(found);
+	g_autofree char *id = g_strdup(found);
+
+	for (top = y; !g_strcmp0(ui_history_text_at(x, top - 1), id); top--)
+		;
+	for (bottom = y; !g_strcmp0(ui_history_text_at(x, bottom + 1), id);
+	     bottom++)
+		;
+	g_assert_cmpint(bottom - top + 1, >=, 30);
+	g_clear_pointer(&ui.history_selection, g_free);
+	mouse(SDL_MOUSEBUTTONDOWN, x, bottom, 1);
+	g_assert_cmpstr(ui.history_selection, ==, id);
+	mouse(SDL_MOUSEMOTION, x + 80, bottom, 0);
+	mouse(SDL_MOUSEBUTTONUP, x + 80, bottom, 1);
+	g_assert_cmpint(ui.history_anchor, !=, ui.history_cursor);
+	g_clear_pointer(&ui.history_selection, g_free);
+}
+
 /* LINE's layout draws text inside speech bubbles beside the avatar. */
 static void select_text_line(void)
 {
@@ -270,6 +302,7 @@ static void select_text_line(void)
 	ui_forget_history();
 	select_text();
 	drag_select();
+	near_miss();
 	g_assert_true(ui_theme_toggle(&error));
 	g_assert_false(ui_theme_is_line());
 	ui_forget_history();
@@ -311,6 +344,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/history-text/unread-divider", unread_divider);
 	g_test_add_func("/history-text/select", select_text);
 	g_test_add_func("/history-text/drag", drag_select);
+	g_test_add_func("/history-text/near-miss", near_miss);
 	g_test_add_func("/history-text/select-line-layout", select_text_line);
 	int status = g_test_run();
 

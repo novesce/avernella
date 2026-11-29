@@ -3044,22 +3044,73 @@ static Rect history_text_rect(const struct message_layout *row)
 	return r;
 }
 
+/* A press this close to a message's text starts selecting it. */
+#define SELECT_MARGIN 10
+
+/*
+ * Where a press starts a selection: the text with a margin around it, and
+ * in LINE's layout the whole bubble below its reply quote. Pango then
+ * takes the nearest character, so nobody has to aim at a glyph.
+ */
+static Rect selection_area(const struct message_layout *row, int *distance,
+			   int x, int y)
+{
+	Rect text = history_text_rect(row);
+	int w, h;
+
+	pango_layout_get_pixel_size(row->body, &w, &h);
+	int left = text.x - SELECT_MARGIN, top = text.y - SELECT_MARGIN;
+	int right = text.x + w + SELECT_MARGIN;
+	int bottom = text.y + h + SELECT_MARGIN;
+
+	if (cache.line_style) {
+		Rect bubble = message_rect(row, ui.conversation);
+
+		left = MIN(left, bubble.x);
+		right = MAX(right, bubble.x + bubble.w);
+		bottom = MAX(bottom, bubble.y + bubble.h);
+		/* A press on the reply quote still jumps to that message. */
+		if (row->reply_h)
+			top = MAX(top, bubble.y + row->reply_h);
+	}
+	*distance = MAX(MAX(text.x - x, x - (text.x + w)), 0) +
+		    MAX(MAX(text.y - y, y - (text.y + h)), 0);
+	return (Rect){ left, top, right - left, bottom - top };
+}
+
 const char *ui_history_text_at(int x, int y)
 {
-	struct message_layout *row = bubble_at(x, y);
-	int index, trailing;
+	Rect area = ui.conversation;
+	Rect track, thumb;
+	int maximum, nearest = G_MAXINT;
+	const struct message_layout *best = NULL;
 
-	if (!selectable_text(row) ||
-	    !contains_point(message_rect(row, ui.conversation), x, y))
+	if (!ui_chat_visible() || !ui.selected || !cache.rows ||
+	    cache.source != ui.history || !contains_point(area, x, y) ||
+	    (x >= area.x + area.w - HISTORY_SCROLLBAR_GUTTER &&
+	     ui_scrollbar_geometry(UI_SCROLLBAR_HISTORY, &track, &thumb,
+				   &maximum)))
 		return NULL;
-	Rect text = history_text_rect(row);
+	int pos = y - area.y + ui.history_offset;
 
-	if (y >= text.y &&
-	    pango_layout_xy_to_index(row->body, (x - text.x) * PANGO_SCALE,
-				     (y - text.y) * PANGO_SCALE, &index,
-				     &trailing))
-		return ui_string(row->message, "id", NULL);
-	return NULL;
+	for (guint i = first_row_at(MAX(pos - 4 * SELECT_MARGIN, 0));
+	     i < cache.rows->len; i++) {
+		const struct message_layout *row =
+			&g_array_index(cache.rows, struct message_layout, i);
+		int distance;
+
+		if (area.y + row->y - ui.history_offset > y + 4 * SELECT_MARGIN)
+			break;
+		if (!selectable_text(row))
+			continue;
+		Rect hit = selection_area(row, &distance, x, y);
+
+		if (contains_point(hit, x, y) && distance < nearest) {
+			nearest = distance;
+			best = row;
+		}
+	}
+	return best ? ui_string(best->message, "id", NULL) : NULL;
 }
 
 gboolean ui_history_text_range(const char *id, int x, int y, int clicks,

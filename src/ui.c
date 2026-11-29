@@ -3846,7 +3846,7 @@ static int hover_target(int x, int y)
 
 static Uint32 activate_event;
 
-static SDL_Cursor *resize_cursor;
+static SDL_Cursor *resize_cursor, *text_cursor;
 static int sidebar_grab;
 
 /* There is no drag on the compact single-pane layout. */
@@ -3901,16 +3901,28 @@ static gboolean sidebar_pointer(const SDL_Event *e)
 		gboolean hover =
 			ui.connected && !ui_media_layer() &&
 			inside(ui.sidebar_split, e->motion.x, e->motion.y);
+		/* An I-beam wherever a drag would select message text. */
+		gboolean text = !hover && ui.connected && !ui_media_layer() &&
+				!ui_friends_active() &&
+				(selecting_history ||
+				 ui_history_text_at(e->motion.x, e->motion.y));
 
 		if (hover && !resize_cursor)
 			resize_cursor = SDL_CreateSystemCursor(
 				SDL_SYSTEM_CURSOR_SIZEWE);
+		if (text && !text_cursor)
+			text_cursor =
+				SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_IBEAM);
 		if (resize_cursor &&
 		    ((SDL_GetCursor() == resize_cursor) != hover)) {
 			SDL_SetCursor(hover ? resize_cursor :
 					      SDL_GetDefaultCursor());
 			ui.dirty = TRUE;
 		}
+		if (text_cursor && !hover &&
+		    (SDL_GetCursor() == text_cursor) != text)
+			SDL_SetCursor(text ? text_cursor :
+					     SDL_GetDefaultCursor());
 	}
 	if (e->type != SDL_MOUSEBUTTONDOWN ||
 	    e->button.button != SDL_BUTTON_LEFT || !ui.connected ||
@@ -4423,10 +4435,12 @@ int line_ui(int argc, char **argv)
 	status = 0;
 quit_sdl:
 	ui_window_shutdown();
-	if (resize_cursor) {
+	if (resize_cursor || text_cursor)
 		SDL_SetCursor(SDL_GetDefaultCursor());
+	if (resize_cursor)
 		SDL_FreeCursor(resize_cursor);
-	}
+	if (text_cursor)
+		SDL_FreeCursor(text_cursor);
 	ui_sound_shutdown();
 	ui_instance_close();
 	if (ui.window)
