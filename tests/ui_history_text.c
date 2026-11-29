@@ -5,7 +5,15 @@
  */
 #include "ui_private.h"
 #include "ui_gpu.h"
+#include "ui_theme.h"
+#include "state.h"
 #include <string.h>
+
+/* No saved session: the fixture never signs in. */
+gboolean line_store_has_session(void)
+{
+	return FALSE;
+}
 
 static Json *message(int id, gboolean own, const char *text)
 {
@@ -117,8 +125,19 @@ static void unread_divider(void)
 	g_assert_cmpint(ui.unread_pill.w, ==, 0);
 }
 
-/* The first point of the conversation that lies on bubble text. */
-static const char *find_text(int *x, int *y)
+static gboolean sent_by_me(const char *id)
+{
+	for (size_t i = 0; i < json_object_array_length(ui.history); i++) {
+		Json *row = json_object_array_get_idx(ui.history, i);
+
+		if (!g_strcmp0(id, ui_string(row, "id", NULL)))
+			return json_object_get_boolean(ui_field(row, "own"));
+	}
+	return FALSE;
+}
+
+/* The lowest point of the conversation on text that someone sent. */
+static const char *find_text_from(gboolean own, int *x, int *y)
 {
 	Rect c = ui.conversation;
 
@@ -126,15 +145,22 @@ static const char *find_text(int *x, int *y)
 		for (*x = c.x + 8; *x < c.x + c.w; *x += 4) {
 			const char *id = ui_history_text_at(*x, *y);
 
-			if (id)
+			if (id && sent_by_me(id) == own)
 				return id;
 		}
 	return NULL;
 }
 
+static const char *find_text(int *x, int *y)
+{
+	const char *id = find_text_from(TRUE, x, y);
+
+	return id ? id : find_text_from(FALSE, x, y);
+}
+
 static void select_text(void)
 {
-	int x, y, start, end;
+	int x = 0, y = 0, start, end;
 
 	fill_history(4);
 	ui.unread_count = 0;
@@ -171,11 +197,93 @@ static void select_text(void)
 	g_clear_pointer(&ui.history_selection, g_free);
 }
 
+static void mouse(Uint32 type, int x, int y, Uint8 clicks)
+{
+	SDL_Event e = { .type = type };
+
+	if (type == SDL_MOUSEMOTION) {
+		e.motion.windowID = SDL_GetWindowID(ui.window);
+		e.motion.x = x;
+		e.motion.y = y;
+		e.motion.state = SDL_BUTTON_LMASK;
+	} else {
+		e.button.windowID = SDL_GetWindowID(ui.window);
+		e.button.button = SDL_BUTTON_LEFT;
+		e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED :
+							       SDL_RELEASED;
+		e.button.clicks = clicks;
+		e.button.x = x;
+		e.button.y = y;
+	}
+	ui_event(&e);
+}
+
+/*
+ * A press, a drag and a release, as SDL delivers them to the window, on
+ * a message from someone else and on one of your own.
+ */
+static void drag_select_from(gboolean own)
+{
+	int x = 0, y = 0;
+
+	fill_history(4);
+	ui.unread_count = 0;
+	ui_draw();
+	g_clear_pointer(&ui.history_selection, g_free);
+	const char *id = find_text_from(own, &x, &y);
+
+	g_assert_nonnull(id);
+	g_autofree char *wanted = g_strdup(id);
+
+	mouse(SDL_MOUSEBUTTONDOWN, x, y, 1);
+	g_assert_cmpstr(ui.history_selection, ==, wanted);
+	mouse(SDL_MOUSEMOTION, x + 80, y, 0);
+	mouse(SDL_MOUSEBUTTONUP, x + 80, y, 1);
+	g_assert_cmpstr(ui.history_selection, ==, wanted);
+	g_assert_cmpint(ui.history_anchor, !=, ui.history_cursor);
+	g_autofree char *copied = ui_history_selection_text(NULL);
+
+	g_assert_nonnull(copied);
+	g_assert_cmpuint(strlen(copied), >, 3);
+	/* A press elsewhere clears it. */
+	mouse(SDL_MOUSEBUTTONDOWN, ui.conversation.x + 2, ui.conversation.y + 2,
+	      1);
+	mouse(SDL_MOUSEBUTTONUP, ui.conversation.x + 2, ui.conversation.y + 2,
+	      1);
+	g_assert_null(ui.history_selection);
+}
+
+static void drag_select(void)
+{
+	drag_select_from(FALSE);
+	drag_select_from(TRUE);
+}
+
+/* LINE's layout draws text inside speech bubbles beside the avatar. */
+static void select_text_line(void)
+{
+	g_autoptr(GError) error = NULL;
+
+	if (!ui_theme_is_line())
+		g_assert_true(ui_theme_toggle(&error));
+	g_assert_true(ui_theme_is_line());
+	ui_forget_history();
+	select_text();
+	drag_select();
+	g_assert_true(ui_theme_toggle(&error));
+	g_assert_false(ui_theme_is_line());
+	ui_forget_history();
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_setenv("SDL_VIDEODRIVER", "dummy", TRUE);
 	g_setenv("LINE_DISABLE_GPU", "1", TRUE);
+	/* The layout choice is saved; keep it out of the real profile. */
+	g_autofree char *config = g_dir_make_tmp("line-history-XXXXXX", NULL);
+
+	g_setenv("XDG_CONFIG_HOME", config, TRUE);
 	if (SDL_Init(SDL_INIT_VIDEO))
 		return 1;
 	ui.window = ui_gpu_window("Avernella history test", 0, 0, 920, 630,
@@ -202,6 +310,8 @@ int main(int argc, char **argv)
 	g_test_add_func("/history-text/backspace", backspace);
 	g_test_add_func("/history-text/unread-divider", unread_divider);
 	g_test_add_func("/history-text/select", select_text);
+	g_test_add_func("/history-text/drag", drag_select);
+	g_test_add_func("/history-text/select-line-layout", select_text_line);
 	int status = g_test_run();
 
 	ui_draw_shutdown();

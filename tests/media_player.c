@@ -54,6 +54,37 @@ static char *make_clip(const char *dir, const char *name,
 	return path;
 }
 
+/*
+ * Whether FFmpeg wrote a display matrix into the clip. FFmpeg 8 and
+ * newer copy -display_rotation into an MP4 written with -noautorotate;
+ * some older releases write the clip without it.
+ */
+static gboolean clip_rotated(const char *path)
+{
+	g_autofree char *ffprobe = g_find_program_in_path("ffprobe");
+	g_autofree char *out = NULL;
+	gint status = 0;
+
+	if (!ffprobe)
+		return FALSE;
+	const char *const argv[] = { ffprobe,
+				     "-v",
+				     "error",
+				     "-select_streams",
+				     "v:0",
+				     "-show_entries",
+				     "stream_side_data=rotation",
+				     "-of",
+				     "csv=p=0",
+				     path,
+				     NULL };
+
+	return g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_DEFAULT, NULL,
+			    NULL, &out, NULL, &status, NULL) &&
+	       g_spawn_check_wait_status(status, NULL) && out &&
+	       g_ascii_strtoll(out, NULL, 10) != 0;
+}
+
 static LinePlayer *open_clip(const char *path)
 {
 	g_autoptr(GError) error = NULL;
@@ -272,6 +303,11 @@ static void keeps_phone_rotation(struct fixture *f, gconstpointer data)
 	(void)data;
 	if (!path) {
 		g_test_skip("ffmpeg is not installed");
+		return;
+	}
+	if (!clip_rotated(path)) {
+		g_test_skip(
+			"this FFmpeg wrote no display matrix into the clip");
 		return;
 	}
 	LinePlayer *p = open_clip(path);
