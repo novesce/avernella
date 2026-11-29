@@ -2296,9 +2296,8 @@ static void stop_tracking(void)
 		.flags = SDL_MESSAGEBOX_WARNING,
 		.window = ui.window,
 		.title = _("Stop tracking this message?"),
-		.message = _("This clears the pending entry on this device. "
-			     "If LINE already received the message, sending it "
-			     "again may create a duplicate."),
+		.message = _(
+			"This clears the pending entry on this device. If LINE already received the message, sending it again may create a duplicate."),
 		.numbuttons = G_N_ELEMENTS(buttons),
 		.buttons = buttons,
 	};
@@ -2741,9 +2740,7 @@ static void handle_reply(guint id, struct ui_request *saved, Json *result,
 			const char *notice =
 				confirmed ?
 					_("Signed out.") :
-					_("Signed out on this computer. "
-					  "LINE did not confirm it, so check "
-					  "linked devices on your phone.");
+					_("Signed out on this computer. LINE did not confirm it, so check linked devices on your phone.");
 			gboolean incomplete = json_object_get_boolean(
 				ui_field(result, "archiveCleanupFailed"));
 			g_autofree char *warning =

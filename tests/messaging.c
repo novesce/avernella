@@ -341,6 +341,7 @@ static void recent_messages(void)
 static void peer_read_counts(void)
 {
 	Line s = { .mid = SELF };
+
 	g_autoptr(GError) error = NULL;
 	g_autoptr(J) ranges = line_peer_ranges(&s, GROUP, &error);
 	g_autoptr(J) notices = obj();
@@ -417,6 +418,7 @@ static void peer_read_counts(void)
 	static const char sq_chat[] = "m00000000000000000000000000000001";
 	static const char sq_me[] = "p00000000000000000000000000000001";
 	static const char sq_peer[] = "p00000000000000000000000000000002";
+
 	g_autoptr(J) sq_raw = json_tokener_parse(
 		"{\"100\":{\"1\":\"p00000000000000000000000000000001\"},"
 		"\"105\":{\"1\":\"p00000000000000000000000000000001\"}}");
@@ -608,6 +610,7 @@ static void previous_messages(void)
 static void recover_empty_recent(void)
 {
 	Line s = { .mid = SELF };
+
 	g_autoptr(GError) error = NULL;
 	g_autoptr(J) empty = json_object_new_array();
 	g_autoptr(J) summary = json_tokener_parse(
@@ -636,6 +639,7 @@ static void recover_empty_recent(void)
 	g_assert_cmpuint(previous_requests, ==, 1);
 
 	gboolean more = TRUE;
+
 	g_autoptr(J) boundary =
 		json_tokener_parse("{\"4\":\"9007199254740993\",\"6\":133000}");
 	g_autoptr(J) older = line_history_older_since(
@@ -766,6 +770,7 @@ static void mention_and_forward(void)
 static void received_mentions(void)
 {
 	const char *text = "🎉 @Alice @All hi";
+
 	g_autoptr(J) meta = json_tokener_parse(
 		"{\"MENTION\":\"{\\\"MENTIONEES\\\":["
 		"{\\\"S\\\":\\\"3\\\",\\\"E\\\":\\\"9\\\",\\\"M\\\":\\\"" ALICE
@@ -773,6 +778,7 @@ static void received_mentions(void)
 		"{\\\"S\\\":\\\"40\\\",\\\"E\\\":\\\"50\\\",\\\"M\\\":\\\"" SELF
 		"\\\"}]}\"}");
 	gboolean me = FALSE;
+
 	g_autoptr(J) spans = line_mention_spans(text, meta, SELF, &me);
 
 	g_assert_nonnull(spans);
@@ -971,6 +977,7 @@ static void rich_messages(void)
 static void call_and_chat_notices(void)
 {
 	Line s = { .mid = SELF };
+
 	g_autoptr(J) raw = json_tokener_parse(
 		"[{\"1\":\"" SELF
 		"\",\"4\":\"401\",\"5\":401,\"15\":18,\"23\":3,"

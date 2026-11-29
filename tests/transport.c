@@ -337,6 +337,7 @@ static void rate_limit(void)
 		return;
 	}
 	Line client = { 0 }, poll = { 0 };
+
 	g_autoptr(GError) error = NULL;
 
 	http_code = 429;
@@ -345,8 +346,10 @@ static void rate_limit(void)
 	g_assert_null(line_rpc(&client, "/S4", "getProfile", NULL, &error));
 	g_assert_error(error, LINE_ERROR, LINE_RATE_LIMITED);
 	g_assert_cmpint(line_transport_retry_after(), >=, retry_after - 1);
-	/* A saved-session login marks a transient failure as retryable. The
-	 * worker must carry the full wait to the next login in the window. */
+	/*
+	 * A saved-session login marks a transient failure as retryable. The
+	 * worker must carry the full wait to the next login in the window.
+	 */
 	error->code = LINE_RETRY;
 	g_autoptr(J) reply = obj();
 	guint rejected = 0;
@@ -382,6 +385,7 @@ static gboolean sent(const char *header)
 static void identity_headers(void)
 {
 	Line client = { .access = (char *)"fixture" };
+
 	g_autoptr(GError) error = NULL;
 	const char *const cases[][2] = { { "th_TH.UTF-8", "x-lal: th_TH" },
 					 { "ja_JP", "x-lal: ja_JP" },
@@ -410,6 +414,7 @@ static void identity_headers(void)
 static void access_denied(void)
 {
 	Line client = { .access = (char *)"fixture" };
+
 	g_autoptr(GError) error = NULL;
 
 	http_code = 403;
@@ -468,6 +473,7 @@ static void denial_latch(void)
 		return;
 	}
 	Line client = { .access = (char *)"fixture" };
+
 	g_autoptr(GError) error = NULL;
 
 	forced_code = 8;
@@ -496,6 +502,7 @@ static void busy_cooldown(void)
 		return;
 	}
 	Line client = { .access = (char *)"fixture" };
+
 	g_autoptr(GError) error = NULL;
 
 	forced_code = 4;
@@ -519,8 +526,10 @@ static void busy_cooldown(void)
 static void restored_cooldown(void)
 {
 	const char *store = g_getenv("AVERNELLA_TEST_RETRY_DIR");
+
 	g_assert_nonnull(store);
 	int dir = open(store, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+
 	g_autoptr(GError) error = NULL;
 	Line session = { 0 };
 
@@ -550,6 +559,7 @@ static void expired_cooldown(void)
 		return;
 	}
 	g_autofree char *store = g_dir_make_tmp("avernella-retry-XXXXXX", NULL);
+
 	g_assert_nonnull(store);
 	int dir = open(store, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
 	g_autofree char *path =
@@ -582,6 +592,7 @@ static void persist_cooldown(void)
 		return;
 	}
 	g_autofree char *store = g_dir_make_tmp("avernella-retry-XXXXXX", NULL);
+
 	g_assert_nonnull(store);
 	int dir = open(store, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
 	g_autofree char *path =

@@ -9,7 +9,7 @@
 
 struct preview {
 	struct vk_present *presenter;
-	unsigned frames, rebuilds;
+	unsigned int frames, rebuilds;
 	VkExtent2D extent;
 	double host_total_ms, host_max_ms;
 };
@@ -190,7 +190,7 @@ out:
 static bool run(struct preview *p, SDL_Window *window, bool test)
 {
 	bool dirty = true, running = true;
-	unsigned checkpoints = 0;
+	unsigned int checkpoints = 0;
 	uint64_t next = 0, show_at = 0, idle_submissions = 0;
 	uint64_t deadline = SDL_GetTicks64() + 10000;
 
@@ -226,6 +226,7 @@ static bool run(struct preview *p, SDL_Window *window, bool test)
 				 (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
 		if (visible && (dirty || (test && now >= next))) {
 			VkResult result = present(p);
+
 			if (result != VK_SUCCESS &&
 			    result != VK_SUBOPTIMAL_KHR &&
 			    result != VK_ERROR_OUT_OF_DATE_KHR &&

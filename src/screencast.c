@@ -100,21 +100,20 @@ struct sample_axis {
 	unsigned int first, second, weight;
 };
 
-static inline __attribute__((always_inline)) struct rgb
-read_rgb(const guint8 *p, int red, int blue)
+static __always_inline struct rgb read_rgb(const guint8 *p, int red, int blue)
 {
 	return (struct rgb){ p[red], p[1], p[blue] };
 }
 
 /* Limited-range BT.601, matching the VP8 decoder. */
-static inline __attribute__((always_inline)) guint8 screen_luma(struct rgb p)
+static __always_inline guint8 screen_luma(struct rgb p)
 {
 	return ((66 * p.r + 129 * p.g + 25 * p.b + 128) >> 8) + 16;
 }
 
-static inline __attribute__((always_inline)) void
-screen_chroma(struct rgb a, struct rgb b, struct rgb c, struct rgb d, guint8 *u,
-	      guint8 *v)
+static __always_inline void screen_chroma(struct rgb a, struct rgb b,
+					  struct rgb c, struct rgb d, guint8 *u,
+					  guint8 *v)
 {
 	int r = a.r + b.r + c.r + d.r, g = a.g + b.g + c.g + d.g,
 	    blue = a.b + b.b + c.b + d.b;
@@ -123,7 +122,7 @@ screen_chroma(struct rgb a, struct rgb b, struct rgb c, struct rgb d, guint8 *u,
 	*v = ((112 * r - 94 * g - 18 * blue + 512) >> 10) + 128;
 }
 
-static inline __attribute__((always_inline)) struct sample_axis
+static __always_inline struct sample_axis
 interpolate(unsigned int at, guint32 step, unsigned int limit)
 {
 	guint32 center = at * step + step / 2;
@@ -137,9 +136,10 @@ interpolate(unsigned int at, guint32 step, unsigned int limit)
 				     (center >> 8) & 255 };
 }
 
-static inline __attribute__((always_inline)) struct rgb
-sample_rgb(const guint8 *top, const guint8 *bottom, struct sample_axis x,
-	   unsigned int wy, int red, int blue)
+static __always_inline struct rgb sample_rgb(const guint8 *top,
+					     const guint8 *bottom,
+					     struct sample_axis x,
+					     unsigned int wy, int red, int blue)
 {
 	const guint8 *a = top + 4 * x.first, *b = top + 4 * x.second;
 	const guint8 *c = bottom + 4 * x.first, *d = bottom + 4 * x.second;
@@ -265,7 +265,7 @@ static void on_param_changed(void *data, uint32_t id,
 	struct line_screencast *c = data;
 	struct spa_video_info info = { 0 };
 	guint8 buffer[1024];
-	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
+	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
 	const struct spa_pod *params[1];
 
 	if (!param || id != SPA_PARAM_Format ||
@@ -523,6 +523,7 @@ static gboolean start_pipewire(struct line_screencast *c, int fd, guint32 node,
 	guint8 buffer[2048];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
 	const struct spa_pod *params[3];
+
 	if (g_once_init_enter(&initialized)) {
 		pw_init(NULL, NULL);
 		g_once_init_leave(&initialized, 1);
@@ -561,6 +562,7 @@ static gboolean start_pipewire(struct line_screencast *c, int fd, guint32 node,
 	pw_stream_add_listener(c->stream, &c->stream_listener, &stream_events,
 			       c);
 	guint count = capture_formats(c, &b, params);
+
 	if (pw_stream_connect(c->stream, PW_DIRECTION_INPUT, node,
 			      PW_STREAM_FLAG_AUTOCONNECT |
 				      PW_STREAM_FLAG_MAP_BUFFERS |
@@ -870,9 +872,10 @@ static gboolean run_portal(struct line_screencast *c, GError **e)
 	g_autoptr(GVariant) streams = NULL;
 	guint32 node = 0;
 
-	if (!started ||
-	    !(streams = g_variant_lookup_value(started, "streams",
-					       G_VARIANT_TYPE("a(ua{sv})")))) {
+	if (started)
+		streams = g_variant_lookup_value(started, "streams",
+						 G_VARIANT_TYPE("a(ua{sv})"));
+	if (!streams) {
 		if (e && !*e)
 			g_set_error_literal(
 				e, LINE_ERROR, 1,
@@ -880,6 +883,7 @@ static gboolean run_portal(struct line_screencast *c, GError **e)
 		return FALSE;
 	}
 	GVariantIter iter;
+
 	g_autoptr(GVariant) props = NULL;
 
 	g_variant_iter_init(&iter, streams);
@@ -927,6 +931,7 @@ static void close_session(struct line_screencast *c)
 static gpointer worker(gpointer data)
 {
 	struct line_screencast *c = data;
+
 	g_autoptr(GError) error = NULL;
 
 	g_main_context_push_thread_default(c->context);
@@ -969,8 +974,9 @@ struct line_screencast *line_screencast_start(unsigned int max_width,
 	c->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	c->context = g_main_context_new();
 	c->cancel = g_cancellable_new();
-	if (c->wake < 0 ||
-	    !(c->thread = g_thread_try_new("line-screencast", worker, c, e))) {
+	if (c->wake >= 0)
+		c->thread = g_thread_try_new("line-screencast", worker, c, e);
+	if (!c->thread) {
 		if (c->wake >= 0)
 			close(c->wake);
 		g_main_context_unref(c->context);

@@ -5,16 +5,18 @@
 #include "ui_motion.h"
 #include <string.h>
 
+/* Theme colors can change at run time, so these are not enum constants. */
+#define INK UI_HEADING
+#define MUTED UI_MUTED
+#define BASE UI_BG
+#define PANEL UI_PANEL
+#define DIVIDER UI_LINE
+#define HEADING UI_HEADING
+#define SUBTLE UI_SUBTLE
+#define TAB_INK UI_MUTED
+#define TAB_HOVER UI_HOVER
+
 enum {
-	INK = UI_HEADING,
-	MUTED = UI_MUTED,
-	BASE = UI_BG,
-	PANEL = UI_PANEL,
-	DIVIDER = UI_LINE,
-	HEADING = UI_HEADING,
-	SUBTLE = UI_SUBTLE,
-	TAB_INK = UI_MUTED,
-	TAB_HOVER = UI_HOVER,
 	/* Discord friend rows: 62 px with a divider between them. */
 	ROW_H = 62,
 	N_TABS = 8

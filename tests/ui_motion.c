@@ -330,6 +330,7 @@ static void control_motion(void)
 
 	for (guint i = 0; i < G_N_ELEMENTS(rates); i++) {
 		double peak = 0., rebound = 0.;
+
 		for (int frame = 0; frame < rates[i] / 4; frame++) {
 			gint64 elapsed =
 				(gint64)frame * G_USEC_PER_SEC / rates[i];

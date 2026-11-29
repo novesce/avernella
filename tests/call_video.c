@@ -77,8 +77,10 @@ int __wrap_av_hwframe_transfer_data(AVFrame *dst, const AVFrame *src, int flags)
 }
 #endif
 
-/* A fixed two-frame libvpx stream lets the sender tests exercise the actual
- * decrypt, reassembly and decode paths on machines without a VP8 encoder. */
+/*
+ * A fixed two-frame libvpx stream lets the sender tests exercise the actual
+ * decrypt, reassembly and decode paths on machines without a VP8 encoder.
+ */
 static const guint8 gray_key[] = {
 	0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x10, 0x00, 0x10, 0x00,
 	0x00, 0x47, 0x08, 0x85, 0x85, 0x88, 0x85, 0x84, 0x88, 0x02,
@@ -391,8 +393,10 @@ static void check_visible_edges(const struct line_camera_frame *frame,
 
 static void decoder_visible_dimensions(void)
 {
-	/* Flat YUV(96,80,160) generated with libvpx. 159x119 and 160x120
-	 * have identical macroblocks; only the keyframe dimensions differ. */
+	/*
+	 * Flat YUV(96,80,160) generated with libvpx. 159x119 and 160x120
+	 * have identical macroblocks; only the keyframe dimensions differ.
+	 */
 	guint8 key[] = {
 		0xf0, 0x06, 0x00, 0x9d, 0x01, 0x2a, 0xa0, 0x00, 0x78, 0x00,
 		0x00, 0x47, 0x08, 0x85, 0x85, 0x88, 0x85, 0x84, 0x88, 0x02,
@@ -1648,8 +1652,10 @@ static void group_resolution(void)
 	}
 	for (guint i = 0; i < G_N_ELEMENTS(phases); i++) {
 		if (i == 4) {
-			/* A camera with matching chroma strides can be encoded
-			 * directly on restore, releasing the scaled buffer. */
+			/*
+			 * A camera with matching chroma strides can be encoded
+			 * directly on restore, releasing the scaled buffer.
+			 */
 			guint8 *v = (guint8 *)f->plane[2];
 
 			for (guint row = 0; row < f->height / 2; row++)
@@ -1692,8 +1698,10 @@ static void group_resolution(void)
 	done(&loop);
 }
 
-/* A camera delivering 20 frames/s must fit the 15 frames/s thumbnail
- * layer without dropping to 10 frames/s through a relative timeout. */
+/*
+ * A camera delivering 20 frames/s must fit the 15 frames/s thumbnail
+ * layer without dropping to 10 frames/s through a relative timeout.
+ */
 static void group_thumbnail_rate(void)
 {
 	struct loop loop = { 0 };
@@ -1759,8 +1767,10 @@ static void group_resolution_aspect(void)
 	done(&loop);
 }
 
-/* A shared screen keeps the HD layer for a viewer that requested a grid
- * tile, while the camera on the same stream fills the smaller class. */
+/*
+ * A shared screen keeps the HD layer for a viewer that requested a grid
+ * tile, while the camera on the same stream fills the smaller class.
+ */
 static void group_screen_resolution(void)
 {
 	static const struct {
@@ -1889,8 +1899,10 @@ static void group_evs3_tx(gconstpointer data)
 						sizeof(vfd));
 				rtp += sizeof(vfd);
 			} else if (extension == CALL_VIDEO_RTP_EXT_VED) {
-				/* The first fragment of each key picture advertises
-				 * the rate of its single base layer. */
+				/*
+				 * The first fragment of each key picture advertises
+				 * the rate of its single base layer.
+				 */
 				gboolean target = !i && key;
 				guint pd = rtp + (target ? 24 : 20);
 
@@ -2363,6 +2375,7 @@ static void screen_share_roundtrip(void)
 	struct share_loop loop = { .fragments = g_ptr_array_new_with_free_func(
 					   (GDestroyNotify)g_bytes_unref) };
 	struct line_camera_frame frame;
+
 	g_autoptr(GError) e = NULL;
 
 	for (guint i = 0; i < 3; i++) {
@@ -2487,8 +2500,10 @@ static void outgoing_hardware_vp8(gconstpointer data)
 		gboolean key = i == 0 || i == 2 || i == 3 || i == 4;
 		gsize size;
 
-		/* A driver's spontaneous keyframe, a remote refresh, then a
-		 * driver failure requiring the same input as a software keyframe. */
+		/*
+		 * A driver's spontaneous keyframe, a remote refresh, then a
+		 * driver failure requiring the same input as a software keyframe.
+		 */
 		encoder.force_key = i == 2 && transport != ENC_SCREEN_RTP;
 		if (transport == ENC_SCREEN_RTP && i == 2) {
 			call_video_screen(loop.tx, 900, 20);
@@ -2504,8 +2519,10 @@ static void outgoing_hardware_vp8(gconstpointer data)
 			encoder.fail = TRUE;
 			out.luma = pixels[0];
 		}
-		/* Returning to the camera after a runtime hardware failure
-		 * must restart in software without probing the failed encoder. */
+		/*
+		 * Returning to the camera after a runtime hardware failure
+		 * must restart in software without probing the failed encoder.
+		 */
 		if (transport == ENC_SCREEN_RTP && i == 5) {
 			call_video_screen(loop.tx, 0, 0);
 			key = TRUE;
@@ -2587,8 +2604,10 @@ static void vaapi_encoder_selection(gconstpointer vendor)
 		g_test_trap_assert_passed();
 		return;
 	}
-	/* Pin a synthetic DRM render node. Its deliberately unavailable VA
-	 * device must be probed once and leave software encoding available. */
+	/*
+	 * Pin a synthetic DRM render node. Its deliberately unavailable VA
+	 * device must be probed once and leave software encoding available.
+	 */
 	g_unsetenv("LINE_DISABLE_GPU");
 	g_setenv("AVERNELLA_RENDER_NODE", "/dev/null", TRUE);
 	mock_drm_vendor = vendor;
@@ -2898,6 +2917,7 @@ static void native_hardware_vp8(void)
 	loop.frame.height = H;
 	for (guint i = 0; i < 3; i++) {
 		guint w = i ? W / 2 : W, h = i ? H / 2 : H;
+
 		loop.frame.plane[i] = p;
 		loop.frame.stride[i] = strides[i];
 		for (guint row = 0; row < h; row++, p += strides[i]) {
@@ -2938,6 +2958,7 @@ static void screen_share_official_layout(void)
 					   (GDestroyNotify)g_bytes_unref) };
 	g_autofree guint8 *pixels = g_malloc(1280 * 720 * 3 / 2);
 	struct line_camera_frame frame;
+
 	g_autoptr(GByteArray) vp8 = g_byte_array_new();
 
 	screen_picture(pixels, 1280, 720, 0);
@@ -3009,6 +3030,7 @@ static void screen_share_portrait(void)
 	struct loop loop = { .frame = { .width = WIDTH, .height = HEIGHT },
 			     .color_tolerance = 3 };
 	struct call_share_decoder *dec = call_share_decoder_new();
+
 	g_autoptr(GByteArray) frag = g_byte_array_new();
 
 	g_assert_false(line_preview_size_valid(WIDTH, HEIGHT, FALSE));

@@ -146,8 +146,10 @@ static struct call_vp8_encoder *open_codec(const struct encoder_probe *params,
 	if (c->priv_data &&
 	    av_opt_find(c->priv_data, "async_depth", NULL, 0, 0))
 		av_opt_set_int(c->priv_data, "async_depth", 1, 0);
-	/* Missing codec profiles are expected when probing multiple GPUs.
-	 * Keep this candidate's diagnostics available at debug verbosity. */
+	/*
+	 * Missing codec profiles are expected when probing multiple GPUs.
+	 * Keep this candidate's diagnostics available at debug verbosity.
+	 */
 	log_offset = c->log_level_offset;
 	if (config->device_type == AV_HWDEVICE_TYPE_VAAPI)
 		c->log_level_offset += AV_LOG_DEBUG - AV_LOG_ERROR;

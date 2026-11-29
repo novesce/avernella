@@ -54,7 +54,7 @@ struct device_caps {
 	bool heap, buffer, drm, swapchain, incremental;
 	bool timing, id2, calibrated;
 	bool modifier, dmabuf, fd, foreign;
-	unsigned maintenance, latest_ready;
+	unsigned int maintenance, latest_ready;
 };
 
 enum maintenance {
@@ -68,7 +68,7 @@ enum maintenance {
 static VkResult create_instance(struct vk_ctx *ctx,
 				const VkApplicationInfo *app,
 				const struct vk_surface_config *surface,
-				unsigned *maintenance)
+				unsigned int *maintenance)
 {
 	VkInstanceCreateInfo info = {
 		.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -95,8 +95,10 @@ static VkResult create_instance(struct vk_ctx *ctx,
 	memcpy(names, surface->extensions,
 	       (size_t)surface->extension_count * sizeof(*names));
 	uint32_t n = surface->extension_count;
+
 	for (uint32_t i = 0; i < count; i++) {
 		const char *name = available[i].extensionName;
+
 		if (!strcmp(name,
 			    VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME)) {
 			names[n++] = name;
@@ -236,6 +238,7 @@ VkResult vk_surface_format(VkPhysicalDevice gpu, VkSurfaceKHR surface,
 		/* Cairo pixels are already encoded in the sRGB color space. */
 		for (uint32_t i = 0; i < count; i++) {
 			VkSurfaceFormatKHR candidate = formats[i];
+
 			if (candidate.colorSpace !=
 			    VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
 				continue;
@@ -269,7 +272,7 @@ static bool want_latest_ready(uint32_t vendor)
 
 static void inspect_adapter(struct vk_adapter *adapter, VkPhysicalDevice gpu,
 			    VkSurfaceKHR surface, uint32_t vendor,
-			    unsigned maintenance, const char *render_node,
+			    unsigned int maintenance, const char *render_node,
 			    bool force_heap, bool force_buffer)
 {
 	VkPhysicalDeviceProperties properties;
@@ -280,6 +283,7 @@ static void inspect_adapter(struct vk_adapter *adapter, VkPhysicalDevice gpu,
 	vkGetPhysicalDeviceProperties(gpu, &properties);
 	bool v14 = properties.apiVersion >= VK_API_VERSION_1_4;
 	bool cpu = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+
 	if (cpu && surface && !vendor && !force_heap && !force_buffer &&
 	    (!render_node || !*render_node))
 		return;
@@ -330,6 +334,7 @@ static void inspect_adapter(struct vk_adapter *adapter, VkPhysicalDevice gpu,
 	    (surface && !present.swapchainMaintenance1))
 		return;
 	uint32_t family = graphics_family(gpu, surface);
+
 	if (family == UINT32_MAX)
 		return;
 	if (surface) {
@@ -790,6 +795,7 @@ static VkResult open_device(struct vk_ctx *ctx,
 
 	VkDevice handle;
 	VkResult result = vkCreateDevice(ctx->gpu, &device, NULL, &handle);
+
 	if (result != VK_SUCCESS)
 		return result;
 	ctx->device = handle;
@@ -827,7 +833,7 @@ static void close_device(struct vk_ctx *ctx)
 }
 
 static VkResult open_adapter(struct vk_ctx *ctx, uint32_t vendor,
-			     unsigned maintenance)
+			     unsigned int maintenance)
 {
 	const char *mode = getenv("AVERNELLA_VK_DESCRIPTORS");
 	const char *node = getenv("AVERNELLA_RENDER_NODE");
@@ -886,7 +892,7 @@ VkResult vk_ctx_init(struct vk_ctx *ctx, uint32_t vendor,
 				      VK_API_VERSION_1_4 :
 				      VK_API_VERSION_1_3,
 	};
-	unsigned instance_maintenance = 0;
+	unsigned int instance_maintenance = 0;
 
 	if (volkGetInstanceVersion() < VK_API_VERSION_1_3) {
 		result = VK_ERROR_INCOMPATIBLE_DRIVER;

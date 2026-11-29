@@ -540,6 +540,7 @@ static J *square_chats_from_events(Line *s, J *squares, J *members,
 	GHashTableIter iter;
 	gpointer key;
 	gboolean any_reply = FALSE;
+
 	g_autoptr(GError) first_error = NULL;
 
 	g_hash_table_iter_init(&iter, candidates);
@@ -1205,6 +1206,7 @@ static void resolve_square_senders(Line *s, const char *square_mid, J *rows)
 
 		for (size_t i = 0; i < cap; i++) {
 			const char *sid = json_object_get_string(at(mids, i));
+
 			g_autoptr(J) req = obj();
 			g_autoptr(GError) ignored = NULL;
 
@@ -3197,8 +3199,10 @@ J *line_square_search_mentionables(Line *s, const char *chat_mid,
 		J *m = at(list, i);
 		const char *mid = nonempty(m, "1");
 		const char *f2 = nonempty(m, "2");
-		/* Handle both SquareMentionable (1=mid,2=name,3=hash) and
-		 * SquareMember (1=mid,2=squareMid,3=name,4=hash). */
+		/*
+		 * Handle both SquareMentionable (1=mid,2=name,3=hash) and
+		 * SquareMember (1=mid,2=squareMid,3=name,4=hash).
+		 */
 		gboolean is_member = line_square_id(f2, 's');
 		const char *name = is_member ? nonempty(m, "3") : f2;
 		const char *hash = is_member ? nonempty(m, "4") :

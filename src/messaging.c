@@ -953,8 +953,10 @@ static char *chat_notice(Line *s, J *names, J *meta, const char *sender,
 			 const char *fallback)
 {
 	enum chat_action action = chat_action(meta);
+
 	g_auto(GStrv) args = chat_action_args(meta);
 	const char *second = args[0] ? args[1] : NULL;
+
 	g_autofree char *actor = notice_names(s, names, args[0], sender);
 	g_autofree char *targets =
 		has_target_list(action) ?
@@ -1632,6 +1634,7 @@ static J *history_rows(Line *s, J *reply, J **messages, GError **error)
 		put(row, "text", string(text ? text : content_label(type)));
 		boolean(row, "own", own && !notice);
 		J *read_count = field(msg, "23");
+
 		if (own && !notice && g_strcmp0(strfield(msg, "2"), s->mid) &&
 		    json_object_is_type(read_count, json_type_int) &&
 		    json_object_get_int(read_count) >= 0)

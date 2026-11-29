@@ -115,7 +115,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-ui-tray` | `ui_tray.c` | Tray properties, menu, separate activation tokens, Quit without a dialog, and background permission (allowed, denied, no portal) on a private bus |
 | `test-ui-notifications` | `ui_notifications.c` | Markup handling across service owner changes, also checked through a filtered D-Bus proxy when available |
 | `test-ui-read` | `ui_read.c` | The read-receipt rules in `ui_private.h` |
-| `test-ui-theme` | `ui_theme.c` | Theme file reading and toggling |
+| `test-ui-theme` | `ui_theme.c` | Theme file reading and toggling, hex color parsing, custom colors saving, loading back and readability checks, the color picker's darkening, lightening and unsaved preview |
 | `test-ui-scroll-scene` | `ui_scroll_scene.c` | Scroll reuse against full redraws; the new-message glide and chat fade-in, with and without reduced motion |
 | `test-ui-call-fullscreen` | `ui_call_fullscreen.c` | Full-screen call video |
 | `test-ui-lang` | `ui_lang.c` | Language selection and the translation tables, including printf conversions |

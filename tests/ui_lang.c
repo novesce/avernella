@@ -35,6 +35,7 @@ static void tables(void)
 
 	for (guint t = 0; t < G_N_ELEMENTS(all); t++) {
 		const struct ui_lang_table *lang = all[t];
+
 		g_autoptr(GHashTable) seen =
 			g_hash_table_new(g_str_hash, g_str_equal);
 

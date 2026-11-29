@@ -2144,6 +2144,7 @@ static void free_attachment_choice(struct attachment_choice *choice)
 static gpointer choose_attachment(gpointer data)
 {
 	struct attachment_choice *choice = data;
+
 	g_autoptr(GError) error = NULL;
 
 	if (choice->save)
@@ -2984,6 +2985,7 @@ static void update_call_participants(Json *members)
 	if (!json_object_is_type(members, json_type_array))
 		return;
 	size_t count = MIN(json_object_array_length(members), 500);
+
 	g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
 	Json *roster = json_object_new_array_ext((int)count);
 
@@ -3717,6 +3719,7 @@ static void live_badge(int x, int y)
 static void draw_expand_button(Rect r)
 {
 	gboolean hover = at(r, ui.hover_x, ui.hover_y);
+
 	ui_draw_rounded(r, 4, hover ? UI_SELECTED : UI_INPUT);
 	if (r.w >= 68) {
 		ui_draw_centered(_("Full screen"), r, 11, 600, UI_HEADING);
@@ -3760,6 +3763,7 @@ static void call_tile(int index, struct call_picture *picture, const char *name,
 	if (streaming && !group_screen)
 		live_badge(tile.x + 10, tile.y + 10);
 	int label_w = tile.w;
+
 	if (shown && tile.w >= (group_screen ? 48 : 24)) {
 		int w = tile.w >= (group_screen ? 160 : 128) ? 72 : 24;
 		Rect r = { tile.x + tile.w - w, tile.y + tile.h + 2, w, 22 };
@@ -5495,6 +5499,7 @@ static gboolean fullscreen_event(SDL_Event *e)
 		return TRUE;
 	case SDL_MOUSEMOTION: {
 		Rect r = fullscreen_exit();
+
 		if (at(r, ui.hover_x, ui.hover_y) !=
 		    at(r, e->motion.x, e->motion.y))
 			ui.dirty = TRUE;

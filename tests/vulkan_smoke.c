@@ -346,8 +346,9 @@ VkResult vk_present_draw_dmabuf(struct vk_present *p,
 	return r;
 }
 
-static bool check_color(struct render_test *test, unsigned x, unsigned y,
-			unsigned r, unsigned g, unsigned b, int tolerance)
+static bool check_color(struct render_test *test, unsigned int x,
+			unsigned int y, unsigned int r, unsigned int g,
+			unsigned int b, int tolerance)
 {
 	const uint8_t *pixel =
 		(const uint8_t *)test->readback.mapped + 4 * (WIDTH * y + x);
@@ -367,6 +368,7 @@ static bool check_video(struct render_test *test, const struct gpu_video *v,
 	for (int j = 0; j < 3; j++) {
 		for (int i = 0; i < 2; i++) {
 			int x = i, row = j;
+
 			switch (v->rotation) {
 			case 90:
 				x = 2 - j;
@@ -386,6 +388,7 @@ static bool check_video(struct render_test *test, const struct gpu_video *v,
 			int r = (luma + 409 * cr) >> 8;
 			int g = (luma - 100 * cb - 208 * cr) >> 8;
 			int b = (luma + 516 * cb) >> 8;
+
 			if (!check_color(test, v->x + x, v->y + row,
 					 r < 0	 ? 0 :
 					 r > 255 ? 255 :
@@ -407,6 +410,7 @@ static VkResult check_canvas(struct render_test *test)
 {
 	struct vk_present p = { .test = test, .frame = 3 };
 	struct vk_canvas *canvas = vk_canvas_open(&p);
+
 	if (!canvas)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	uint32_t background[HEIGHT][WIDTH + 2];
@@ -419,9 +423,10 @@ static VkResult check_canvas(struct render_test *test)
 			       .height = HEIGHT,
 			       .pitch = sizeof(background[0]) };
 	struct gpu_video *tile = &s.video[0];
+
 	memcpy(y, original_y, sizeof(y));
-	for (unsigned j = 0; j < HEIGHT; j++)
-		for (unsigned i = 0; i < WIDTH; i++)
+	for (unsigned int j = 0; j < HEIGHT; j++)
+		for (unsigned int i = 0; i < WIDTH; i++)
 			background[j][i] = 0x007c4521;
 	*tile = (struct gpu_video){ .plane = { y[0], u, v },
 				    .stride = { 4, 1, 1 },
@@ -433,6 +438,7 @@ static VkResult check_canvas(struct render_test *test)
 				    .w = 2,
 				    .h = 3 };
 	VkResult result = VK_SUCCESS;
+
 	for (int turns = 0; turns < 4; turns++) {
 		tile->rotation = 90 * turns;
 		tile->w = turns & 1 ? 3 : 2;
@@ -534,7 +540,7 @@ static bool pixels_match(const struct render_test *test)
 	};
 	const uint8_t *pixels = test->readback.mapped;
 
-	for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+	for (size_t i = 0; i < sizeof(checks) / sizeof(*checks); i++) {
 		const uint8_t *pixel =
 			pixels + 4 * (WIDTH * checks[i].y + checks[i].x);
 
@@ -712,7 +718,7 @@ static bool adapter_selection(void)
 		  .vendor = 0x10de },
 	};
 	const unsigned int order[] = { 4, 3, 2, 1, 0 };
-	const uint32_t count = sizeof(list) / sizeof(list[0]);
+	const uint32_t count = sizeof(list) / sizeof(*list);
 
 	for (uint32_t i = 0; i < count; i++)
 		list[i].gpu = (VkPhysicalDevice)&list[i];
@@ -757,7 +763,7 @@ int main(int argc, char **argv)
 
 	if (node && *node &&
 	    (stat(node, &st) || test.ctx.render_minor < 0 ||
-	     minor(st.st_rdev) != (unsigned)test.ctx.render_minor)) {
+	     minor(st.st_rdev) != (unsigned int)test.ctx.render_minor)) {
 		fputs("Vulkan adapter reported a different DRM render node\n",
 		      stderr);
 		vk_ctx_destroy(&test.ctx);

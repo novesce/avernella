@@ -207,6 +207,7 @@ Avernella stores very little. Messages, history, the chat list and drafts are **
 | `$XDG_STATE_HOME/avernella/session.new` | the worker | A temporary file during an atomic save |
 | `$XDG_STATE_HOME/avernella/lists-<sha256(MID)>.json` | the UI, [`chat_lists.c`](../../src/chat_lists.c) | Per-account chat preferences: `folders`, `view` (the selected folder), `pins`, `muted`, `bindings` (shortcut overrides), `notify`, `sounds`, `motion` |
 | `$XDG_CONFIG_HOME/avernella/layout` (default `~/.config/avernella/`) | the UI, [`ui_theme.c`](../../src/ui_theme.c) | `avernella\n` to choose the Avernella theme. Anything else, or no file, means the default LINE theme. |
+| `$XDG_CONFIG_HOME/avernella/accent-color`, `background-color` | the UI, [`ui_theme.c`](../../src/ui_theme.c) | A custom accent or background as `#RRGGBB\n`. No file means the preset. See [Custom colors](ui.md#custom-colors). |
 | `$XDG_CONFIG_HOME/avernella/` | the UI, [`ui_lang.c`](../../src/ui_lang.c) | The interface-language choice |
 | `$XDG_RUNTIME_DIR/avernella/` | the UI, [`clipboard_paste.c`](../../src/clipboard_paste.c) | A picture pasted for sending, deleted after it is sent or the preview closes |
 | `~/.cache/avernella/liff-profiles/<account-hash>`, `~/.local/share/avernella/liff-profiles/<account-hash>` | the browser helper | WebKit's HTTP cache and cookies for LINE apps |

@@ -73,6 +73,7 @@ static VkResult retire(struct uploads *u)
 	if (u->retired)
 		return VK_SUCCESS;
 	VkResult result = vk_present_wait(u->canvas->present, 0);
+
 	u->retired = result == VK_SUCCESS;
 	return result;
 }
@@ -84,10 +85,12 @@ static VkResult ensure_texture(struct uploads *u, struct texture *t, uint32_t w,
 			       uint32_t h, VkFormat format)
 {
 	struct vk_ctx *ctx = u->canvas->ctx;
+
 	if (t->image.extent.width == w && t->image.extent.height == h)
 		return VK_SUCCESS;
 
 	VkResult result = retire(u);
+
 	if (result != VK_SUCCESS)
 		return result;
 	release_texture(ctx, t);
@@ -119,6 +122,7 @@ static void add_upload(struct uploads *u, struct texture *t,
 		       size_t bytes)
 {
 	VkDeviceSize offset = (u->size + 3) & ~(VkDeviceSize)3;
+
 	u->copies[u->count++] = (struct upload){
 		.texture = t,
 		.rect = rect,
@@ -164,10 +168,12 @@ static VkResult record_uploads(void *data, VkCommandBuffer cmd, uint32_t slot)
 {
 	struct uploads *u = data;
 	struct vk_ctx *ctx = u->canvas->ctx;
+
 	if (!u->count)
 		return VK_SUCCESS;
 
 	struct staging *s = &u->canvas->staging[slot];
+
 	if (s->capacity < u->size) {
 		VkDeviceSize capacity = (u->size + 65535) &
 					~(VkDeviceSize)65535;
@@ -228,6 +234,7 @@ static VkResult record_uploads(void *data, VkCommandBuffer cmd, uint32_t slot)
 	for (uint32_t i = 0; i < u->count;) {
 		uint32_t first = i++;
 		struct texture *t = u->copies[first].texture;
+
 		while (i < u->count && u->copies[i].texture == t)
 			i++;
 		vkCmdCopyBufferToImage(cmd, s->buffer.handle, t->image.handle,
@@ -273,6 +280,7 @@ static VkResult prepare_video(struct uploads *u, struct video_textures *video,
 		uint32_t w = i ? (v->width + 1) / 2 : v->width;
 		uint32_t h = i ? (v->height + 1) / 2 : v->height;
 		struct texture *t = &video->plane[i];
+
 		if (!v->plane[i] ||
 		    (v->stride[i] > -(int)w && v->stride[i] < (int)w))
 			return VK_ERROR_INITIALIZATION_FAILED;
@@ -312,6 +320,7 @@ static void include_box(VkRect2D *damage, const float box[4],
 		return;
 	double left = box[0], top = box[1];
 	double right = left + box[2], bottom = top + box[3];
+
 	if (left < 0)
 		left = 0;
 	if (top < 0)
@@ -323,11 +332,13 @@ static void include_box(VkRect2D *damage, const float box[4],
 	if (left >= right || top >= bottom)
 		return;
 	int x = left, y = top, end_x = right, end_y = bottom;
+
 	end_x += end_x < right;
 	end_y += end_y < bottom;
 	if (damage->extent.width && damage->extent.height) {
 		int old_right = damage->offset.x + (int)damage->extent.width;
 		int old_bottom = damage->offset.y + (int)damage->extent.height;
+
 		if (x > damage->offset.x)
 			x = damage->offset.x;
 		if (y > damage->offset.y)
@@ -345,6 +356,7 @@ static void present_damage(struct vk_canvas *c, const struct gpu_scene *s,
 {
 	VkRect2D damage = { 0 };
 	bool known = c->presented && c->canvas.uploaded;
+
 	if (inside(s->damage, s->width, s->height)) {
 		damage = (VkRect2D){ { s->damage.x, s->damage.y },
 				     { s->damage.w, s->damage.h } };
@@ -356,6 +368,7 @@ static void present_damage(struct vk_canvas *c, const struct gpu_scene *s,
 	for (uint32_t i = 0; i < VIDEO_COUNT; i++) {
 		const struct gpu_video *v = &s->video[i];
 		const struct video_stamp *old = &c->last_video[i];
+
 		if (v->width && v->w > 0 && v->h > 0)
 			next[i] = (struct video_stamp){
 				.box = { v->x, v->y, v->w, v->h },
@@ -385,6 +398,7 @@ VkResult vk_canvas_draw_dmabuf(struct vk_canvas *c, const struct gpu_scene *s,
 	struct ui_prim items[8 + VIDEO_COUNT];
 	struct video_stamp next[VIDEO_COUNT] = { 0 };
 	uint32_t count = 0;
+
 	if (!s->pixels || !s->width || !s->height || s->width > INT_MAX / 4 ||
 	    s->height > INT_MAX || s->pitch < s->width * 4 ||
 	    s->pitch > INT_MAX || s->copy_count > 8 || s->upload_count > 8)
@@ -401,6 +415,7 @@ VkResult vk_canvas_draw_dmabuf(struct vk_canvas *c, const struct gpu_scene *s,
 
 	struct gpu_rect full = { 0, 0, s->width, s->height };
 	struct gpu_rect damage = c->canvas.uploaded ? s->damage : full;
+
 	if (!c->canvas.uploaded && s->upload_count)
 		return VK_ERROR_INITIALIZATION_FAILED;
 	uint32_t uploads = s->upload_count ? s->upload_count :
@@ -423,6 +438,7 @@ VkResult vk_canvas_draw_dmabuf(struct vk_canvas *c, const struct gpu_scene *s,
 		items[count++] = canvas_copy(s, full, full, c->canvas.slot);
 	for (uint32_t i = 0; i < s->copy_count; i++) {
 		const struct gpu_copy *copy = &s->copies[i];
+
 		if (!inside(copy->src, s->width, s->height))
 			return VK_ERROR_INITIALIZATION_FAILED;
 		items[count++] =
@@ -431,6 +447,7 @@ VkResult vk_canvas_draw_dmabuf(struct vk_canvas *c, const struct gpu_scene *s,
 	for (uint32_t i = 0; i < VIDEO_COUNT; i++) {
 		const struct gpu_video *v = &s->video[i];
 		struct video_textures *video = &c->video[i];
+
 		if (!v->width && video->plane[0].image.handle) {
 			result = retire(&u);
 			if (result != VK_SUCCESS)
@@ -505,10 +522,12 @@ VkResult vk_canvas_draw(struct vk_canvas *c, const struct gpu_scene *s)
 struct vk_canvas *vk_canvas_open(struct vk_present *present)
 {
 	struct vk_canvas *c = calloc(1, sizeof(*c));
+
 	if (c) {
 		c->present = present;
 		c->ctx = vk_present_context(present);
 		VkPhysicalDeviceProperties props;
+
 		vkGetPhysicalDeviceProperties(c->ctx->gpu, &props);
 		c->atom = props.limits.nonCoherentAtomSize;
 	}

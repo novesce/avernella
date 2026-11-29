@@ -78,6 +78,7 @@ static void route(void)
 {
 	Line session = { 0 };
 	struct call_group_route data = { 0 };
+
 	g_autoptr(GError) error = NULL;
 
 	for (guint i = 0; i < 2; i++) {
@@ -704,7 +705,7 @@ static void video_answer(void)
 		guint map;
 		int vp8, packet;
 		gboolean supported, vp8a;
-	} cases[] = {
+	} offers[] = {
 		{ 7, 2, 1, TRUE, TRUE },   { 4, 2, 0, TRUE, TRUE },
 		{ 4, 1, 1, TRUE, FALSE },  { 7, 1, -1, TRUE, FALSE },
 		{ 7, 0, 1, FALSE, FALSE }, { 4, -1, 1, FALSE, FALSE },
@@ -713,23 +714,23 @@ static void video_answer(void)
 		{ 2, 2, 1, TRUE, FALSE },
 	};
 
-	for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
-		guint expected = cases[i].supported ? cases[i].map : 0;
+	for (guint i = 0; i < G_N_ELEMENTS(offers); i++) {
+		guint expected = offers[i].supported ? offers[i].map : 0;
 
 		for (guint packed = 0; packed <= 1; packed++) {
 			reply.n = 0;
-			make_answer(&reply, 7, cases[i].map, cases[i].vp8,
-				    cases[i].packet, packed);
+			make_answer(&reply, 7, offers[i].map, offers[i].vp8,
+				    offers[i].packet, packed);
 			g_assert_cmpint(call_group_answer(PB_SLICE(reply),
 							  &answer),
 					==, CALL_GROUP_JOINED);
 			g_assert_cmpint(answer.video_supported, ==,
-					cases[i].supported);
-			g_assert_cmpint(answer.video_vp8a, ==, cases[i].vp8a);
+					offers[i].supported);
+			g_assert_cmpint(answer.video_vp8a, ==, offers[i].vp8a);
 			g_assert_cmpuint(answer.video_map, ==, expected);
-			if (cases[i].supported)
+			if (offers[i].supported)
 				g_assert_cmpuint(answer.video_packet_version,
-						 ==, MAX(0, cases[i].packet));
+						 ==, MAX(0, offers[i].packet));
 		}
 	}
 }

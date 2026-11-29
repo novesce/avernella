@@ -31,6 +31,7 @@ static gboolean poll_approval(Line *s, const char *method, const char *session,
 	for (int i = 0; i < rounds && g_get_monotonic_time() < deadline; i++) {
 		g_autoptr(GError) failure = NULL;
 		gint64 started = g_get_monotonic_time();
+
 		g_autoptr(J) response = line_call(s, QR_POLL, method, args,
 						  session, seconds, &failure);
 

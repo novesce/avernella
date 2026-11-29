@@ -164,6 +164,7 @@ static void peer_fullscreen(void)
 {
 	const char *driver = g_getenv("LINE_FULLSCREEN_TEST_DRIVER");
 	const char *backend = g_getenv("LINE_FULLSCREEN_TEST_RENDERER");
+
 	SDL_setenv("SDL_VIDEODRIVER", driver ? driver : "dummy", 1);
 	SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
 	g_setenv("LINE_REDUCE_MOTION", "1", TRUE);
@@ -213,6 +214,7 @@ static void peer_fullscreen(void)
 	g_assert_false(ui_media_fullscreen());
 	g_assert_false(SDL_GetWindowFlags(ui.window) & SDL_WINDOW_FULLSCREEN);
 	int width, height;
+
 	SDL_GetWindowSize(ui.window, &width, &height);
 	g_assert_cmpint(width, ==, 800);
 	g_assert_cmpint(height, ==, 500);
@@ -229,8 +231,10 @@ static void peer_fullscreen(void)
 					   .height = ui.height };
 		ui_media_gpu_video(&stage, 0);
 		struct gpu_video *peer = &stage.video[0];
+
 		g_assert_nonnull(peer->plane[0]);
 		int x = peer->x + peer->w / 2, y = peer->y + peer->h / 2;
+
 		click(x, y, 1);
 		ui_draw();
 		click(x, y, 2);
@@ -391,6 +395,7 @@ static void group_call_capabilities(void)
 	static const char group[] = "c00000000000000000000000000000000";
 	static const char peer[] = "u00000000000000000000000000000001";
 	static const char self[] = "u00000000000000000000000000000002";
+
 	g_autoptr(J) login = obj();
 	J *caps = obj();
 

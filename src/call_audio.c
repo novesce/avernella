@@ -229,15 +229,8 @@ void line_audio_report(LineAudio *a)
 	    s->capture_checks || s->tx_frames)
 		g_printerr(
 			"group-stats audio ms=%" G_GINT64_FORMAT
-			" wire=%u bytes=%u other-ssrc=%u auth=%u reject=%u replay=%u invalid=%u late=%u"
-			" p20=%u p40=%u other-ptime=%u mixed=%u celt=%u csrc=%u payload-avg=%u payload-max=%u"
-			" silence=%u chunk-changes=%u"
-			" toc=%u/%u/%u/%u configs=%08x vsd=%u/%u/%u pld=%u xrtp=%u xrtp-parts=%u xrtp-p40=%u"
-			" reordered=%u arrival-max-us=%u jitter-us=%u"
-			" decoded=%u samples=%u decode-error=%u power=%" G_GUINT64_FORMAT
-			" missed=%u concealed=%u reset=%u queued=%u queue=%u queue-max=%u drops=%u preroll=%u trim=%u"
-			" mic-checks=%u mic-blocks=%u mic-ac-power-max=%u"
-			" tx-power=%" G_GUINT64_FORMAT
+			" wire=%u bytes=%u other-ssrc=%u auth=%u reject=%u replay=%u invalid=%u late=%u p20=%u p40=%u other-ptime=%u mixed=%u celt=%u csrc=%u payload-avg=%u payload-max=%u silence=%u chunk-changes=%u toc=%u/%u/%u/%u configs=%08x vsd=%u/%u/%u pld=%u xrtp=%u xrtp-parts=%u xrtp-p40=%u reordered=%u arrival-max-us=%u jitter-us=%u decoded=%u samples=%u decode-error=%u power=%" G_GUINT64_FORMAT
+			" missed=%u concealed=%u reset=%u queued=%u queue=%u queue-max=%u drops=%u preroll=%u trim=%u mic-checks=%u mic-blocks=%u mic-ac-power-max=%u tx-power=%" G_GUINT64_FORMAT
 			" tx-power-max=%u tx-configs=%08x tx-vsd=%u/%u/%u\n",
 			(now - d->report_at) / 1000, s->wire, s->bytes,
 			s->other_ssrc, s->auth, s->rejected, s->replay,
@@ -822,6 +815,7 @@ int line_audio_capture(LineAudio *a, guint8 *packet, gsize capacity, GError **e)
 	guint samples = a->group ? GROUP_FRAME : FRAME;
 	gsize stride = a->capture_channels * sizeof(*pcm);
 	gsize bytes = samples * stride;
+
 	if (a->diagnostics)
 		a->diagnostics->interval.capture_checks++;
 	if (a->mic) {
@@ -1814,6 +1808,7 @@ static struct xrtp_track *find_xrtp_track(LineAudio *a, guint32 ssrc)
 			oldest = track;
 	}
 	OpusDecoder *decoder = oldest->decoder;
+
 	if (decoder)
 		opus_decoder_ctl(decoder, OPUS_RESET_STATE);
 	else
@@ -1869,11 +1864,13 @@ static int decode_xrtp(LineAudio *a, const struct audio_packet *packet,
 		guint8 *rtp = child;
 		int size = packet->xrtp.sizes[i];
 		int off = nested_rtp_payload(rtp, size);
+
 		child += size;
 		if (off < 0 || (rtp[1] & 127) != a->rx_pt)
 			continue;
 		if (rtp[0] & 0x20) {
 			guint8 pad = rtp[size - 1];
+
 			if (!pad || pad > size - off)
 				continue;
 			size -= pad;
@@ -1892,6 +1889,7 @@ static int decode_xrtp(LineAudio *a, const struct audio_packet *packet,
 		if (!parse_eas2(&frame) || frame.samples > GROUP_FRAME)
 			continue;
 		struct xrtp_track *track = find_xrtp_track(a, ssrc);
+
 		if (!track)
 			continue;
 		if (track->packet != number) {
@@ -1908,6 +1906,7 @@ static int decode_xrtp(LineAudio *a, const struct audio_packet *packet,
 			xrtp_track_gap(track, gap - track->predicted, pcm);
 		int skip = 0;
 		int count = decode_packet(track->decoder, &frame, &skip, pcm);
+
 		if (count <= 0 || count > GROUP_FRAME)
 			continue;
 		if (a->diagnostics)
@@ -2224,6 +2223,7 @@ static gboolean receive_packet(LineAudio *a, const guint8 *packet, gsize size)
 		return played;
 	}
 	gint64 now = g_get_monotonic_time();
+
 	if (d)
 		d->interval.reordered++;
 

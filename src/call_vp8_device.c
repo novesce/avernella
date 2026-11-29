@@ -77,6 +77,7 @@ gboolean call_vp8_try_render_nodes(gboolean allow_alternates,
 	if (!dir)
 		return FALSE;
 	guint passes = preferred && !allow_alternates ? 1 : 2;
+
 	if (!preferred)
 		preferred = 0x10de;
 

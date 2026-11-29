@@ -1459,6 +1459,7 @@ static void drop_chat_archive(struct line_worker *w, const char *chat)
 static J *chat_directory(struct line_worker *w, GError **error)
 {
 	Line *s = &w->session;
+
 	if (w->offline)
 		return offline_directory(w);
 	J *rows = line_chats(s, error);
@@ -2675,6 +2676,7 @@ static J *sign_out(struct line_worker *w, GError **error)
 static J *group_roster(struct line_worker *w, J *members)
 {
 	Line *s = &w->session;
+
 	g_autoptr(J) names = obj();
 	J *roster = json_object_new_array();
 	size_t count = members ? json_object_array_length(members) : 0;
@@ -2717,6 +2719,7 @@ static J *group_roster(struct line_worker *w, J *members)
 static J *square_list_hub(struct line_worker *w, GError **error)
 {
 	Line *s = &w->session;
+
 	g_autoptr(J) sqs = NULL, mems = NULL, auths = NULL, c2s = NULL;
 	g_autoptr(J) chat_rows =
 		line_square_chats(s, &sqs, &mems, &auths, &c2s, error);
@@ -3245,6 +3248,7 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 		gboolean self = !share &&
 				json_object_get_boolean(field(params, "self"));
 		gboolean sharing = FALSE;
+
 		g_autoptr(GBytes) frame =
 			share ? line_call_take_share_frame(chat, &info,
 							   &sharing) :
@@ -4065,6 +4069,19 @@ static gboolean queue_image(struct line_worker *w, J *request, J *sticker_msg,
 
 static void save_rotated_token(struct line_worker *w);
 
+/* Keep each reader's newest read position from a page of read ranges. */
+static void merge_peer_ranges(J *peer_ranges, J *ranges)
+{
+	json_object_object_foreach(ranges, reader, entry) {
+		J *prev = field(peer_ranges, reader);
+		gint64 cur = json_object_get_int64(field(entry, "2"));
+
+		if (!prev || cur > json_object_get_int64(field(prev, "2")))
+			json_object_object_add(peer_ranges, reader,
+					       json_object_get(entry));
+	}
+}
+
 static void finish_peer_ranges(struct line_worker *w, struct image_job *job)
 {
 	w->ranges_pending = FALSE;
@@ -4084,25 +4101,8 @@ static void finish_peer_ranges(struct line_worker *w, struct image_job *job)
 						&job->read_next_sync);
 				}
 				if (job->read_sync && w->peer_ranges) {
-					json_object_object_foreach(
-						job->ranges, reader, entry) {
-						J *prev = field(w->peer_ranges,
-								reader);
-						gint64 cur =
-							json_object_get_int64(
-								field(entry,
-								      "2"));
-
-						if (!prev ||
-						    cur > json_object_get_int64(
-								  field(prev,
-									"2")))
-							json_object_object_add(
-								w->peer_ranges,
-								reader,
-								json_object_get(
-									entry));
-					}
+					merge_peer_ranges(w->peer_ranges,
+							  job->ranges);
 				} else {
 					g_clear_pointer(&w->peer_ranges,
 							json_object_put);
@@ -4302,6 +4302,7 @@ static void maintain_tokens(struct line_worker *w)
 	if (mono < w->refresh_retry || !line_refresh_due(s, now))
 		return;
 	int cooldown = line_transport_retry_after();
+
 	if (cooldown) {
 		w->refresh_retry = mono + (gint64)cooldown * G_USEC_PER_SEC;
 		return;
@@ -4399,6 +4400,7 @@ static gint64 maintain_group_roster(struct line_worker *w)
 		return w->group_roster_due;
 	}
 	Line *s = &w->session;
+
 	g_autoptr(GError) error = NULL;
 	g_autoptr(J) ids = call_group_members(s, chat, &error);
 
@@ -4489,6 +4491,7 @@ static gint64 maintain_square_sync(struct line_worker *w)
 	w->square_poll_failures = 0;
 	gboolean reload = FALSE;
 	g_autofree char *open_chat = NULL;
+
 	g_autoptr(GHashTable) messaged =
 		g_hash_table_new(g_str_hash, g_str_equal);
 
@@ -4673,6 +4676,7 @@ static int maintenance_wait(struct line_worker *w)
 	}
 	if (renewal != w->armed_renewal) {
 		struct itimerspec timer = { .it_value.tv_sec = renewal };
+
 		if (w->renewal_timer >= 0 &&
 		    !timerfd_settime(w->renewal_timer, TFD_TIMER_ABSTIME,
 				     &timer, NULL))
@@ -5126,8 +5130,10 @@ static int worker(int credentials_fd)
 	for (;;) {
 		int timeout = maintenance_wait(&w);
 
-		/* Dispatch any read-receipt fetches scheduled by maintenance
-		 * before blocking in poll(). */
+		/*
+		 * Dispatch any read-receipt fetches scheduled by maintenance
+		 * before blocking in poll().
+		 */
 		update_peer_reads(&w);
 		fds[3].fd = line_live_sync_fd(w.live);
 		if (poll(fds, G_N_ELEMENTS(fds), timeout) < 0) {
@@ -5165,6 +5171,7 @@ static int worker(int credentials_fd)
 			sync_revision(&w);
 		if (fds[4].revents & POLLIN) {
 			guint64 tick;
+
 			if (read(w.renewal_timer, &tick, sizeof(tick)) ==
 			    sizeof(tick))
 				w.armed_renewal = 0;

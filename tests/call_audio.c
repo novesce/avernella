@@ -441,6 +441,7 @@ static void save_audio_report(const gchar *message)
 static void group_send(void)
 {
 	guint8 key[30] = { 14 }, packet[2048], wire[2048];
+
 	g_autoptr(GError) e = NULL;
 	LineAudio *a =
 		line_audio_open_group(key, key, 98, 98, 45678, 45678, &e);
@@ -518,6 +519,7 @@ static void group_microphone(gconstpointer stuck_channel)
 {
 	guint8 key[30] = { 42 }, packet[2048];
 	opus_int16 stereo[2 * 1920], decoded[1920];
+
 	g_autoptr(GError) e = NULL;
 	LineAudio *audio =
 		line_audio_open_group(key, key, 98, 98, 202, 102, &e);
@@ -721,6 +723,7 @@ static void group_microphone_signals(void)
 	}
 	g_setenv("LINE_NOISE_SUPPRESSION", "0", TRUE);
 	guint8 key[30] = { 84 }, packet[2048];
+
 	g_autoptr(GError) error = NULL;
 	LineAudio *audio =
 		line_audio_open_group(key, key, 98, 98, 202, 102, &error);
@@ -831,6 +834,7 @@ static void group_pitch(void)
 static void group_reorder(void)
 {
 	guint8 key[30] = { 42 }, packet[2048], payload[256];
+
 	g_autoptr(GError) e = NULL;
 	LineAudio *a = line_audio_open_group(key, key, 98, 98, 202, 102, &e);
 
@@ -876,6 +880,7 @@ static void group_reorder(void)
 static void group_xrtp(void)
 {
 	guint8 key[30] = { 83 }, packet[1024] = { 0 }, child[256] = { 0 };
+
 	g_autoptr(GError) e = NULL;
 	LineAudio *audio =
 		line_audio_open_group(key, key, 98, 98, 202, 102, &e);
@@ -989,6 +994,7 @@ static void group_xrtp(void)
 static void group_timeline(void)
 {
 	guint8 key[30] = { 43 }, packet[2048], payload[256];
+
 	g_autoptr(GError) e = NULL;
 	LineAudio *a = line_audio_open_group(key, key, 98, 98, 202, 102, &e);
 
@@ -1025,6 +1031,7 @@ static void group_timeline(void)
 static void group_sequence_gap(void)
 {
 	guint8 key[30] = { 44 }, packet[2048], payload[256];
+
 	g_autoptr(GError) e = NULL;
 	LineAudio *a = line_audio_open_group(key, key, 98, 98, 202, 102, &e);
 

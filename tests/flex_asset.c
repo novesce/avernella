@@ -331,6 +331,7 @@ static void private_diagnostics(void)
 		return;
 	}
 	static const long moved_then_missing[] = { 302, 404 };
+
 	g_autoptr(GError) error = NULL;
 
 	g_setenv("LINE_DEBUG_MEDIA", "1", TRUE);

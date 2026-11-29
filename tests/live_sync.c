@@ -49,7 +49,8 @@ int line_transport_retry_after(void)
 
 gint64 line_retry_delay(guint failures, gint64 first, gint64 cap)
 {
-	(void)failures, (void)cap;
+	(void)failures;
+	(void)cap;
 	return first;
 }
 

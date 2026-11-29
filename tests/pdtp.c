@@ -56,6 +56,7 @@ static guint16 verify_setup(srtp_t rx, GBytes *wire, guint64 original)
 {
 	gsize size;
 	const guint8 *bytes = g_bytes_get_data(wire, &size);
+
 	g_autofree guint8 *packet = g_memdup2(bytes, size);
 	int n = size;
 	guint64 max_delay, source;
@@ -235,6 +236,7 @@ static void group_setup_retries(gconstpointer acknowledged)
 static void private_stream_dump(void)
 {
 	g_autofree char *dir = g_dir_make_tmp("avernella-pdtp-XXXXXX", NULL);
+
 	g_assert_nonnull(dir);
 	g_autofree char *path = g_build_filename(dir, "PLANET-4.bin", NULL);
 	g_autofree char *line = g_build_filename(dir, "LINE-8.bin", NULL);

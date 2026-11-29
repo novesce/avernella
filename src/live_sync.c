@@ -86,6 +86,7 @@ static gpointer run(gpointer data)
 		g_autoptr(J) args = line_talk_sync_request(&l->sync);
 		g_autoptr(GError) error = NULL;
 		gint64 started = g_get_monotonic_time();
+
 		g_autoptr(J) reply = line_call(&session, "/SYNC4", "sync", args,
 					       session.access,
 					       LONG_POLL_SECONDS, &error);
@@ -139,15 +140,15 @@ static gpointer run(gpointer data)
 					g_string_append_printf(
 						kinds, "%" G_GINT64_FORMAT, t);
 			}
-			g_printerr("line-sync %s after %lld ms, %zu operations"
-				   "%s%s%s\n",
-				   reply ? "reply" :
-				   error ? error->message :
-					   "?",
-				   (long long)(took / 1000), n_ops,
-				   kinds->len ? " [" : "",
-				   kinds->len ? kinds->str : "",
-				   kinds->len ? "]" : "");
+			g_printerr(
+				"line-sync %s after %lld ms, %zu operations%s%s%s\n",
+				reply ? "reply" :
+				error ? error->message :
+					"?",
+				(long long)(took / 1000), n_ops,
+				kinds->len ? " [" : "",
+				kinds->len ? kinds->str : "",
+				kinds->len ? "]" : "");
 			g_string_free(kinds, TRUE);
 		}
 		g_mutex_lock(&l->lock);
@@ -195,6 +196,7 @@ static gpointer run(gpointer data)
 			news = TRUE;
 		}
 		guint failures = l->failures;
+
 		g_mutex_unlock(&l->lock);
 		line_secret_free(session.access);
 		if (stopping)
@@ -233,8 +235,9 @@ struct line_live_sync *line_live_sync_start(const struct line_talk_sync *from,
 		.individual_revision = from->individual_revision,
 	};
 	l->revision = from->revision;
-	if (l->wake < 0 || !access ||
-	    !(l->thread = g_thread_try_new("line-sync", run, l, error))) {
+	if (l->wake >= 0 && access)
+		l->thread = g_thread_try_new("line-sync", run, l, error);
+	if (!l->thread) {
 		if (l->wake >= 0)
 			close(l->wake);
 		line_secret_free(l->access);

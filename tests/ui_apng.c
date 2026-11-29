@@ -257,12 +257,14 @@ static void gif_animation(void)
 
 	gint64 until = 0;
 	cairo_surface_t *f0 = ui_apng_frame(poster, 1000, &until);
+
 	g_assert_nonnull(f0);
 	g_assert_cmpint(until, ==, 51000);
 	g_assert_cmphex(*(const guint32 *)cairo_image_surface_get_data(f0), ==,
 			0xffff0000u);
 
 	cairo_surface_t *f1 = ui_apng_frame(poster, 51000, &until);
+
 	g_assert_nonnull(f1);
 	g_assert_cmpint(until, ==, 101000);
 	g_assert_cmphex(*(const guint32 *)cairo_image_surface_get_data(f1), ==,
@@ -270,6 +272,7 @@ static void gif_animation(void)
 
 	/* Loops continuously back to frame 0. */
 	cairo_surface_t *f2 = ui_apng_frame(poster, 101000, &until);
+
 	g_assert_cmphex(*(const guint32 *)cairo_image_surface_get_data(f2), ==,
 			0xffff0000u);
 	cairo_surface_destroy(poster);

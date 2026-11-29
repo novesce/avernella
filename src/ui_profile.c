@@ -7,29 +7,31 @@
 #include "ui_friends.h"
 #include "ui_motion.h"
 #include "ui_notifications.h"
+#include <math.h>
 #include <string.h>
 
-/* Dark surfaces matching ui_draw.c. */
+/* Dark surfaces matching ui_draw.c; the theme can change them at run time. */
+#define HEADING UI_HEADING
+#define INK UI_BODY
+#define MUTED UI_MUTED
+#define FAINT UI_SUBTLE
+#define POPOUT UI_PANEL
+#define POPOUT_EDGE UI_LINE
+#define INNER UI_RAIL
+#define FIELD UI_INPUT
+#define NAV UI_SIDEBAR
+#define CONTENT UI_BG
+#define NAV_HOVER UI_HOVER
+#define CHIP UI_INPUT
+
 enum {
-	HEADING = UI_HEADING,
-	INK = UI_BODY,
-	MUTED = UI_MUTED,
-	FAINT = UI_SUBTLE,
-	POPOUT = UI_PANEL,
-	POPOUT_EDGE = UI_LINE,
-	INNER = UI_RAIL,
-	FIELD = UI_INPUT,
-	NAV = UI_SIDEBAR,
-	CONTENT = UI_BG,
-	NAV_HOVER = UI_HOVER,
 	DANGER = 0xda373c,
-	CHIP = UI_INPUT,
 	CARD_W = 300,
 	INBOX_W = 380,
 	TOAST_W = 320,
 	TOAST_H = 64,
 	TOAST_MS = 5000,
-	MAX_CONTROLS = 64,
+	MAX_CONTROLS = 96,
 	/* Tags well above the other modules' serials. */
 	TAG_BASE = 0x40000000
 };
@@ -74,6 +76,12 @@ enum action {
 	A_SOUNDS,
 	A_THEME,
 	A_PALETTE,
+	A_HEX_APPLY,
+	A_HEX_RESET,
+	A_PICK,
+	A_PICK_SQUARE,
+	A_PICK_HUE,
+	A_PICK_SWATCH,
 	A_LANGUAGE,
 	A_MOTION,
 	A_MOTION_SYSTEM,
@@ -114,9 +122,21 @@ static struct {
 	guint me_tag, save_tag, picture_tag, acct_tag, acct_save_tag;
 	enum section section;
 	Editor name, status;
-	int editing; /* 0 none, 1 name, 2 status */
+	Editor hex[2]; /* custom accent and background, as typed */
+	int editing; /* 0 none, 1 name, 2 status, 3 accent, 4 background */
 	char *settings_note;
 	int scroll, content_h;
+	/* The Appearance color picker; one is open at a time. */
+	struct {
+		int open; /* 0, or the field it edits: 3 accent, 4 background */
+		int drag; /* 0, 1 in the square, 2 on the hue bar */
+		double h, s, v;
+		int saved_accent, saved_background;
+		Rect square, hue;
+		cairo_surface_t *square_image, *hue_image;
+		double image_hue;
+		int image_which, image_w, image_h, hue_w;
+	} pick;
 	/* Inbox. */
 	Json *requests, *adds;
 	guint requests_tag, answer_tag;
@@ -197,6 +217,30 @@ static const char *editor_value(Editor *e)
 	return e->value ? e->value->str : "";
 }
 
+/* Fields 3 and 4 are the Appearance hex colors. */
+enum {
+	HEX_ACCENT = 3,
+	HEX_BACKGROUND = 4
+};
+
+static Editor *editor_for(int which)
+{
+	return which == 1	   ? &p.name :
+	       which == 2	   ? &p.status :
+	       which == HEX_ACCENT ? &p.hex[0] :
+				     &p.hex[1];
+}
+
+static void load_hex(void)
+{
+	char text[8];
+
+	ui_theme_format_hex(UI_ACCENT, text);
+	editor_text(&p.hex[0], text);
+	ui_theme_format_hex(UI_BG, text);
+	editor_text(&p.hex[1], text);
+}
+
 static void stop_editing(void)
 {
 	if (p.editing)
@@ -204,8 +248,12 @@ static void stop_editing(void)
 	p.editing = 0;
 }
 
+static void pick_release(void);
+
 static void close_view(void)
 {
+	/* A drag in progress is saved, never left as an unsaved preview. */
+	pick_release();
 	stop_editing();
 	p.view = NONE;
 	p.busy = FALSE;
@@ -558,9 +606,11 @@ void ui_settings_open(void)
 		return;
 	stop_editing();
 	p.view = SETTINGS;
+	p.pick.open = 0;
 	p.scroll = 0;
 	g_clear_pointer(&p.settings_note, g_free);
 	load_form();
+	load_hex();
 	request_me();
 	SDL_StopTextInput();
 	ui.dirty = TRUE;
@@ -569,7 +619,7 @@ void ui_settings_open(void)
 static void focus_field(int which, int x, Rect r)
 {
 	p.editing = which;
-	Editor *e = which == 1 ? &p.name : &p.status;
+	Editor *e = editor_for(which);
 
 	if (r.w)
 		e->cursor = e->anchor = ui_edit_hit(e, r, x);
@@ -649,7 +699,7 @@ static int setting_row(int x, int y, int w, const char *title,
 
 static void field(int which, const char *title, int x, int y, int w)
 {
-	Editor *e = which == 1 ? &p.name : &p.status;
+	Editor *e = editor_for(which);
 	Rect r = { x, y + 24, w, 40 };
 
 	caption(title, x, y, w);
@@ -904,6 +954,438 @@ static int choice_row(int x, int y, int w, const char *label, gboolean selected,
 	return 44;
 }
 
+/* ----- Color picker ----- */
+
+enum {
+	PICK_SQUARE_H = 150,
+	PICK_HUE_H = 16,
+	PICK_SWATCH = 28,
+	PICK_PAD = 12
+};
+
+static const guint accent_suggestions[] = {
+	0xef4444, 0xf97316, 0xeab308, 0x22c55e, 0x14b8a6, 0x06b6d4,
+	0x3b82f6, 0x6366f1, 0xa855f7, 0xec4899, 0xf43f5e, 0x84cc16,
+};
+
+/* Dark grounds; every one keeps the text readable. */
+static const guint background_suggestions[] = {
+	UI_DEFAULT_BG, 0x000000, 0x121212, 0x18181b, 0x1c1917, 0x1e1e2e,
+	0x0f172a,      0x102030, 0x0b1f17, 0x14261c, 0x2a1215, 0x231a0f,
+};
+
+/* pick_swatch() indexes either list with the same bound. */
+G_STATIC_ASSERT(G_N_ELEMENTS(accent_suggestions) ==
+		G_N_ELEMENTS(background_suggestions));
+
+static guint hsv_rgb(double h, double s, double v)
+{
+	double c = v * s, hp = fmod(fmod(h, 360.) + 360., 360.) / 60.;
+	double x = c * (1. - fabs(fmod(hp, 2.) - 1.)), m = v - c;
+	double r = 0., g = 0., b = 0.;
+
+	switch ((int)hp) {
+	case 0:
+		r = c;
+		g = x;
+		break;
+	case 1:
+		r = x;
+		g = c;
+		break;
+	case 2:
+		g = c;
+		b = x;
+		break;
+	case 3:
+		g = x;
+		b = c;
+		break;
+	case 4:
+		r = x;
+		b = c;
+		break;
+	default:
+		r = c;
+		b = x;
+		break;
+	}
+	return (guint)lround((r + m) * 255.) << 16 |
+	       (guint)lround((g + m) * 255.) << 8 |
+	       (guint)lround((b + m) * 255.);
+}
+
+static void rgb_hsv(guint rgb, double *h, double *s, double *v)
+{
+	double r = ((rgb >> 16) & 255) / 255., g = ((rgb >> 8) & 255) / 255.,
+	       b = (rgb & 255) / 255.;
+	double hi = MAX(r, MAX(g, b)), d = hi - MIN(r, MIN(g, b));
+
+	*v = hi;
+	*s = hi > 0. ? d / hi : 0.;
+	/* A gray keeps the hue the bar already shows. */
+	if (d <= 0.)
+		return;
+	if (hi == r)
+		*h = 60. * fmod((g - b) / d + 6., 6.);
+	else if (hi == g)
+		*h = 60. * ((b - r) / d + 2.);
+	else
+		*h = 60. * ((r - g) / d + 4.);
+}
+
+/* The highest brightness at this hue and saturation that keeps text readable. */
+static double brightest(double hue, double sat)
+{
+	double lo = 0., hi = 1.;
+
+	if (ui_theme_background_readable(hsv_rgb(hue, sat, 1.)))
+		return 1.;
+	for (int i = 0; i < 12; i++) {
+		double mid = (lo + hi) / 2.;
+
+		if (ui_theme_background_readable(hsv_rgb(hue, sat, mid)))
+			lo = mid;
+		else
+			hi = mid;
+	}
+	return lo;
+}
+
+static cairo_surface_t *new_image(int w, int h)
+{
+	cairo_surface_t *image =
+		cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+
+	if (cairo_surface_status(image) == CAIRO_STATUS_SUCCESS)
+		return image;
+	cairo_surface_destroy(image);
+	return NULL;
+}
+
+static void put_pixel(cairo_surface_t *image, int x, int y, guint rgb)
+{
+	guint8 *row = cairo_image_surface_get_data(image) +
+		      (gsize)y * cairo_image_surface_get_stride(image);
+	guint32 v = rgb;
+
+	memcpy(row + x * 4, &v, sizeof(v));
+}
+
+/*
+ * Saturation runs left to right and brightness bottom to top. For the
+ * background, colors too light for the text are dimmed and striped, so the
+ * square shows where a choice will be darkened.
+ */
+static cairo_surface_t *square_image(int which, double hue, int w, int h)
+{
+	cairo_surface_t *image = new_image(w, h);
+
+	if (!image)
+		return NULL;
+	cairo_surface_flush(image);
+	for (int x = 0; x < w; x++) {
+		double sat = w > 1 ? (double)x / (w - 1) : 0.;
+		double limit = which == HEX_BACKGROUND ? brightest(hue, sat) :
+							 1.;
+
+		for (int y = 0; y < h; y++) {
+			double val = h > 1 ? 1. - (double)y / (h - 1) : 1.;
+			guint c = hsv_rgb(hue, sat, val);
+
+			if (val > limit + 1e-6)
+				c = ui_blend(c,
+					     (x + y) / 6 % 2 ? 0x000000 :
+							       0x2a2a2a,
+					     .72);
+			put_pixel(image, x, y, c);
+		}
+	}
+	cairo_surface_mark_dirty(image);
+	return image;
+}
+
+static cairo_surface_t *hue_image(int w)
+{
+	cairo_surface_t *image = new_image(w, 2);
+
+	if (!image)
+		return NULL;
+	cairo_surface_flush(image);
+	for (int x = 0; x < w; x++) {
+		guint c = hsv_rgb(360. * x / MAX(1, w - 1), 1., 1.);
+
+		put_pixel(image, x, 0, c);
+		put_pixel(image, x, 1, c);
+	}
+	cairo_surface_mark_dirty(image);
+	return image;
+}
+
+static guint picked(void)
+{
+	return hsv_rgb(p.pick.h, p.pick.s, p.pick.v);
+}
+
+static guint adjusted(int which, guint rgb)
+{
+	return which == HEX_ACCENT ? ui_theme_visible_accent(rgb) :
+				     ui_theme_readable_background(rgb);
+}
+
+static void show_hex(int which, guint rgb)
+{
+	char text[8];
+
+	ui_theme_format_hex(rgb, text);
+	editor_text(editor_for(which), text);
+}
+
+static void pick_open(int which)
+{
+	stop_editing();
+	p.pick.drag = 0;
+	if (p.pick.open == which) {
+		p.pick.open = 0;
+		return;
+	}
+	p.pick.open = which;
+	rgb_hsv(which == HEX_ACCENT ? UI_ACCENT : UI_BG, &p.pick.h, &p.pick.s,
+		&p.pick.v);
+	load_hex();
+}
+
+/* While dragging, show the color everywhere without saving it. */
+static void pick_preview(void)
+{
+	int which = p.pick.open;
+	guint c = adjusted(which, picked());
+
+	if (which == HEX_ACCENT)
+		ui_theme_preview(c, p.pick.saved_background);
+	else
+		ui_theme_preview(p.pick.saved_accent, c);
+	show_hex(which, c);
+	ui.dirty = TRUE;
+}
+
+static void pick_move(int x, int y)
+{
+	Rect sq = p.pick.square, hue = p.pick.hue;
+
+	if (p.pick.drag == 1 && sq.w > 1 && sq.h > 1) {
+		p.pick.s = CLAMP((double)(x - sq.x) / (sq.w - 1), 0., 1.);
+		p.pick.v = 1. - CLAMP((double)(y - sq.y) / (sq.h - 1), 0., 1.);
+	} else if (p.pick.drag == 2 && hue.w > 1) {
+		p.pick.h = 359.99 *
+			   CLAMP((double)(x - hue.x) / (hue.w - 1), 0., 1.);
+	}
+	pick_preview();
+}
+
+/* Save a picked color, adjusted to stay readable, and say if it moved. */
+static void pick_commit(guint wanted)
+{
+	g_autoptr(GError) error = NULL;
+	int which = p.pick.open;
+	guint got = adjusted(which, wanted);
+	char hex[8];
+
+	ui_theme_format_hex(got, hex);
+	/* The setters check against the colors saved before the drag. */
+	ui_theme_preview(p.pick.saved_accent, p.pick.saved_background);
+	if (!(which == HEX_ACCENT ?
+		      ui_theme_set_custom_accent(hex, &error) :
+		      ui_theme_set_custom_background(hex, &error))) {
+		set_text(&p.settings_note, _(error->message));
+		load_hex();
+		ui_theme_changed(ui_chat_row_height());
+		return;
+	}
+	if (got != wanted) {
+		double h = p.pick.h;
+
+		rgb_hsv(got, &h, &p.pick.s, &p.pick.v);
+	}
+	load_hex();
+	ui_theme_changed(ui_chat_row_height());
+	set_text(
+		&p.settings_note,
+		got == wanted ?
+			NULL :
+		which == HEX_BACKGROUND ?
+			_("Darkened so text stays readable.") :
+			_("Brightened so it stays visible on the background."));
+}
+
+static void pick_start(enum action action, int x, int y)
+{
+	stop_editing();
+	p.pick.drag = action == A_PICK_SQUARE ? 1 : 2;
+	p.pick.saved_accent = ui_theme_custom_accent();
+	p.pick.saved_background = ui_theme_custom_background();
+	pick_move(x, y);
+}
+
+static void pick_release(void)
+{
+	if (!p.pick.drag)
+		return;
+	p.pick.drag = 0;
+	pick_commit(picked());
+}
+
+static void pick_swatch(int index)
+{
+	const guint *list = p.pick.open == HEX_ACCENT ? accent_suggestions :
+							background_suggestions;
+
+	if (index < 0 || (guint)index >= G_N_ELEMENTS(accent_suggestions))
+		return;
+	stop_editing();
+	p.pick.saved_accent = ui_theme_custom_accent();
+	p.pick.saved_background = ui_theme_custom_background();
+	rgb_hsv(list[index], &p.pick.h, &p.pick.s, &p.pick.v);
+	pick_commit(list[index]);
+}
+
+static void marker(int x, int y, int r)
+{
+	ui_draw_outline((Rect){ x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2 },
+			r + 1, 0x000000);
+	ui_draw_outline((Rect){ x - r, y - r, 2 * r, 2 * r }, r, 0xffffff);
+}
+
+static int picker_panel(int x, int y, int w, int which)
+{
+	int iw = w - 2 * PICK_PAD;
+	int per_row = MAX(1, (iw + 8) / (PICK_SWATCH + 8));
+	int n = G_N_ELEMENTS(accent_suggestions);
+	int rows = (n + per_row - 1) / per_row;
+	int apply_w = MAX(80, ui_text_width(_("Apply"), 14, 500) + 32);
+	int h = PICK_PAD + PICK_SQUARE_H + 12 + PICK_HUE_H + 18 + 24 +
+		rows * (PICK_SWATCH + 8) + 8 + 40 + PICK_PAD;
+	const guint *list = which == HEX_ACCENT ? accent_suggestions :
+						  background_suggestions;
+	guint current = which == HEX_ACCENT ? UI_ACCENT : UI_BG;
+	Rect sq = { x + PICK_PAD, y + PICK_PAD, iw, PICK_SQUARE_H };
+	Rect hue = { sq.x, sq.y + sq.h + 12, iw, PICK_HUE_H };
+	/* One pixel per point: a smooth gradient scales up without loss. */
+	int iw2 = MAX(1, sq.w), ih2 = sq.h;
+
+	ui_draw_rounded((Rect){ x, y, w, h }, 8, INNER);
+	if (!p.pick.square_image || p.pick.image_hue != p.pick.h ||
+	    p.pick.image_which != which || p.pick.image_w != iw2 ||
+	    p.pick.image_h != ih2) {
+		g_clear_pointer(&p.pick.square_image, cairo_surface_destroy);
+		p.pick.square_image = square_image(which, p.pick.h, iw2, ih2);
+		p.pick.image_hue = p.pick.h;
+		p.pick.image_which = which;
+		p.pick.image_w = iw2;
+		p.pick.image_h = ih2;
+	}
+	if (!p.pick.hue_image || p.pick.hue_w != iw2) {
+		g_clear_pointer(&p.pick.hue_image, cairo_surface_destroy);
+		p.pick.hue_image = hue_image(iw2);
+		p.pick.hue_w = iw2;
+	}
+	ui_draw_image(p.pick.square_image, sq);
+	p.pick.square = sq;
+	control(sq, A_PICK_SQUARE, which);
+	marker(sq.x + (int)lround(p.pick.s * (sq.w - 1)),
+	       sq.y + (int)lround((1. - p.pick.v) * (sq.h - 1)), 7);
+	ui_draw_image(p.pick.hue_image, hue);
+	p.pick.hue = hue;
+	control(hue, A_PICK_HUE, which);
+	marker(hue.x + (int)lround(p.pick.h / 359.99 * (hue.w - 1)),
+	       hue.y + hue.h / 2, 9);
+	int cy = hue.y + hue.h + 18;
+
+	caption(_("Suggested colors"), sq.x, cy, iw);
+	cy += 24;
+	for (int i = 0; i < n; i++) {
+		Rect r = { sq.x + i % per_row * (PICK_SWATCH + 8),
+			   cy + i / per_row * (PICK_SWATCH + 8), PICK_SWATCH,
+			   PICK_SWATCH };
+		double hv = ui_draw_hover(r);
+
+		if (list[i] == current || hv > 0.)
+			ui_draw_outline((Rect){ r.x - 3, r.y - 3, r.w + 6,
+						r.h + 6 },
+					PICK_SWATCH / 2 + 3,
+					list[i] == current ?
+						ACCENT :
+						ui_blend(INNER, MUTED, hv));
+		ui_draw_rounded(r, PICK_SWATCH / 2, list[i]);
+		control(r, A_PICK_SWATCH, i);
+	}
+	cy += rows * (PICK_SWATCH + 8) + 8;
+	Rect field = { sq.x, cy, iw - apply_w - 8, 40 };
+	Rect edit = { field.x + 2, field.y + 2, field.w - 4, field.h - 4 };
+
+	ui_draw_rounded(field, 4, FIELD);
+	ui_draw_edit(editor_for(which), edit, p.editing == which, "#RRGGBB");
+	control(edit, A_FIELD, which);
+	button((Rect){ field.x + field.w + 8, cy + 4, apply_w, 32 }, _("Apply"),
+	       ACCENT, UI_ON_ACCENT, A_HEX_APPLY, which);
+	return h;
+}
+
+/* A color: its swatch, Choose color (or Done), Reset, and the picker. */
+static int color_row(int x, int y, int w, int which, const char *title,
+		     gboolean custom)
+{
+	int top = y;
+	gboolean open = p.pick.open == which;
+	const char *label = open ? _("Done") : _("Choose color");
+	int choose_w = MAX(96, ui_text_width(label, 14, 500) + 32);
+	int reset_w = MAX(80, ui_text_width(_("Reset"), 14, 500) + 32);
+	Rect sw = { x, y + 24, 44, 32 };
+	Rect choose = { x + 52, y + 24, choose_w, 32 };
+	Rect reset = { choose.x + choose_w + 8, y + 24, reset_w, 32 };
+
+	caption(title, x, y, w);
+	ui_draw_rounded(sw, 6, UI_LINE);
+	ui_draw_rounded((Rect){ sw.x + 1, sw.y + 1, sw.w - 2, sw.h - 2 }, 5,
+			which == HEX_ACCENT ? UI_ACCENT : UI_BG);
+	control(sw, A_PICK, which);
+	button(choose, label, CHIP, INK, A_PICK, which);
+	y += 24 + 32 + 12;
+	if (custom) {
+		/* Narrow panes put Reset on its own line. */
+		if (reset.x + reset.w > x + w) {
+			reset = (Rect){ x, y - 4, reset_w, 32 };
+			y += 40;
+		}
+		button(reset, _("Reset"), CHIP, INK, A_HEX_RESET, which);
+	}
+	if (open)
+		y += picker_panel(x, y, w, which) + 12;
+	return y - top;
+}
+
+static void apply_hex(int which, gboolean reset)
+{
+	g_autoptr(GError) error = NULL;
+	int height = ui_chat_row_height();
+	const char *hex = reset ? NULL : editor_value(editor_for(which));
+	gboolean ok = which == HEX_ACCENT ?
+			      ui_theme_set_custom_accent(hex, &error) :
+			      ui_theme_set_custom_background(hex, &error);
+
+	if (!ok) {
+		set_text(&p.settings_note, _(error->message));
+		return;
+	}
+	stop_editing();
+	load_hex();
+	if (p.pick.open == which)
+		rgb_hsv(which == HEX_ACCENT ? UI_ACCENT : UI_BG, &p.pick.h,
+			&p.pick.s, &p.pick.v);
+	ui_theme_changed(height);
+	set_text(&p.settings_note, NULL);
+}
+
 static int appearance_section(int x, int y, int w)
 {
 	int top = y;
@@ -931,14 +1413,27 @@ static int appearance_section(int x, int y, int w)
 	for (guint i = 0; i < G_N_ELEMENTS(accents); i++) {
 		int left = x + (i % 2) * (swatch_w + 8);
 
-		choice_row(left, y, swatch_w, accents[i], ui_palette == i,
+		choice_row(left, y, swatch_w, accents[i],
+			   ui_palette == i && ui_theme_custom_accent() < 0,
 			   A_PALETTE, i);
 		ui_draw_rounded((Rect){ left + swatch_w - 26, y + 13, 14, 14 },
 				7, ui_palettes[i].accent);
 		if (i % 2)
 			y += 44;
 	}
-	y += 18;
+	y += 14;
+	y += color_row(x, y, w, HEX_ACCENT, _("Custom accent"),
+		       ui_theme_custom_accent() >= 0);
+	y += 6;
+	y += color_row(x, y, w, HEX_BACKGROUND, _("Background color"),
+		       ui_theme_custom_background() >= 0);
+	const char *hint = _(
+		"Drag in the square and along the color bar, or tap a suggested color. A background that is too light is darkened so text stays readable.");
+	int hint_h = ui_text_height(hint, w, 13, 400);
+
+	ui_draw_label(hint, (Rect){ x, y, w, hint_h + 2 }, 13, 400, FAINT,
+		      TRUE);
+	y += hint_h + 22;
 	caption(_("Language"), x, y, w);
 	y += 26;
 	/*
@@ -1280,10 +1775,13 @@ static void activate(struct control c, int x)
 		break;
 	case A_NAV:
 		stop_editing();
+		p.pick.open = 0;
 		p.section = c.arg;
 		p.scroll = 0;
 		if (p.section == PROFILES && !form_changed())
 			load_form();
+		if (p.section == APPEARANCE)
+			load_hex();
 		break;
 	case A_LOGOUT:
 		close_view();
@@ -1334,15 +1832,27 @@ static void activate(struct control c, int x)
 	case A_PALETTE: {
 		g_autoptr(GError) error = NULL;
 
-		if (ui_palette == (enum ui_palette)c.arg)
+		if (ui_palette == (enum ui_palette)c.arg &&
+		    ui_theme_custom_accent() < 0)
 			break;
 		if (ui_theme_set_palette(c.arg, &error)) {
+			load_hex();
 			ui_theme_changed(ui_chat_row_height());
 			set_text(&p.settings_note, NULL);
 		} else
 			set_text(&p.settings_note, error->message);
 		break;
 	}
+	case A_HEX_APPLY:
+	case A_HEX_RESET:
+		apply_hex(c.arg, c.action == A_HEX_RESET);
+		break;
+	case A_PICK:
+		pick_open(c.arg);
+		break;
+	case A_PICK_SWATCH:
+		pick_swatch(c.arg);
+		break;
 	case A_LANGUAGE: {
 		g_autoptr(GError) error = NULL;
 
@@ -1405,8 +1915,21 @@ static gboolean key(SDL_KeyboardEvent k)
 {
 	SDL_Keycode code = k.keysym.sym;
 
+	if (p.editing >= HEX_ACCENT) {
+		if (code == SDLK_ESCAPE) {
+			/* Drop what was typed and show the colors in use. */
+			stop_editing();
+			load_hex();
+		} else if (code == SDLK_RETURN || code == SDLK_KP_ENTER) {
+			apply_hex(p.editing, FALSE);
+		} else if (code != SDLK_TAB) {
+			ui_edit_key(editor_for(p.editing), k);
+		}
+		ui.dirty = TRUE;
+		return TRUE;
+	}
 	if (p.editing) {
-		Editor *e = p.editing == 1 ? &p.name : &p.status;
+		Editor *e = editor_for(p.editing);
 
 		if (code == SDLK_ESCAPE) {
 			stop_editing();
@@ -1484,14 +2007,26 @@ gboolean ui_profile_event(SDL_Event *e)
 	case SDL_KEYDOWN:
 		return key(e->key);
 	case SDL_TEXTINPUT:
+		/* A hex color never needs more than "#RRGGBB" and a space. */
+		if (p.editing >= HEX_ACCENT) {
+			Editor *hex = editor_for(p.editing);
+			gsize kept = strlen(editor_value(hex)) -
+				     ABS(hex->cursor - hex->anchor);
+
+			if (kept + strlen(e->text.text) > 9)
+				return TRUE;
+		}
 		if (p.editing)
-			ui_insert(p.editing == 1 ? &p.name : &p.status,
-				  e->text.text);
+			ui_insert(editor_for(p.editing), e->text.text);
 		ui.dirty = TRUE;
 		return TRUE;
 	case SDL_MOUSEMOTION: {
 		ui.hover_x = e->motion.x;
 		ui.hover_y = e->motion.y;
+		if (p.pick.drag) {
+			pick_move(e->motion.x, e->motion.y);
+			return TRUE;
+		}
 		int now = control_at(e->motion.x, e->motion.y);
 
 		if (now != p.hover) {
@@ -1515,6 +2050,10 @@ gboolean ui_profile_event(SDL_Event *e)
 
 		if (c.action != A_FIELD && p.editing)
 			stop_editing();
+		if (c.action == A_PICK_SQUARE || c.action == A_PICK_HUE) {
+			pick_start(c.action, e->button.x, e->button.y);
+			return TRUE;
+		}
 		activate(c, e->button.x);
 		return TRUE;
 	}
@@ -1530,6 +2069,8 @@ gboolean ui_profile_event(SDL_Event *e)
 		}
 		return TRUE;
 	case SDL_MOUSEBUTTONUP:
+		if (e->button.button == SDL_BUTTON_LEFT)
+			pick_release();
 		return TRUE;
 	default:
 		return FALSE;

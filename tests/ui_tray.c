@@ -207,6 +207,7 @@ static void check_icon(GVariant *properties, const char *expected_name)
 	int width, height;
 	gsize size;
 	guint32 expected[UI_LOGO_EDGE * UI_LOGO_EDGE];
+
 	g_autoptr(GVariant) pixmaps = g_variant_lookup_value(
 		properties, "IconPixmap", G_VARIANT_TYPE("a(iiay)"));
 	g_autoptr(GVariant) bytes = NULL;

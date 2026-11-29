@@ -682,6 +682,7 @@ static void test_chats_and_history(void)
 static void test_event_directory(void)
 {
 	Line s = { .mid = SELF_MID, .pictures = obj() };
+
 	g_autoptr(GError) error = NULL;
 	g_autoptr(J) squares = NULL, members = NULL, auths = NULL, c2s = NULL;
 
@@ -1035,9 +1036,11 @@ static void test_discover_and_forward(void)
 static void test_peer_reads(void)
 {
 	Line s = { .mid = SELF_MID, .pictures = obj() };
+
 	g_autoptr(GError) error = NULL;
 	g_autofree char *next_sync = NULL;
 	gboolean changed = FALSE;
+
 	g_autoptr(J) ranges = line_square_peer_ranges(
 		&s, CHAT_MID, ME_MEM, NULL, &next_sync, &changed, &error);
 
@@ -1051,6 +1054,7 @@ static void test_peer_reads(void)
 		1005);
 
 	g_autofree char *live_sync = NULL;
+
 	g_autoptr(J) delta =
 		line_square_peer_ranges(&s, CHAT_MID, ME_MEM, "read-sync-live",
 					&live_sync, &changed, &error);

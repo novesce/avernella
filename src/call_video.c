@@ -453,8 +453,10 @@ static gboolean sender_encode(struct vp8_sender *s, const vpx_image_t *img,
 			picture->size = 0;
 			return TRUE;
 		}
-		/* A fresh software keyframe can replace this very picture. No
-		 * packet or sequence number has gone to the peer yet. */
+		/*
+		 * A fresh software keyframe can replace this very picture. No
+		 * packet or sequence number has gone to the peer yet.
+		 */
 		if (!g_strcmp0(g_getenv("LINE_RENDER_LOG"), "1"))
 			g_printerr(
 				"Call VP8 encoder %s failed, switching to libvpx\n",
@@ -864,8 +866,11 @@ static struct call_video *open_video(const guint8 tx[30], const guint8 rx[30],
 		   RAND_bytes((guint8 *)&v->picture, sizeof(v->picture)) != 1 ||
 		   RAND_bytes((guint8 *)&v->ts_base, sizeof(v->ts_base)) != 1))
 		goto failed;
-	if (rx && (!call_srtp_open(&v->rx, rx, ssrc_specific, rx_ssrc) ||
-		   !(v->dec = call_vp8_open(threads, FALSE))))
+	if (rx && !call_srtp_open(&v->rx, rx, ssrc_specific, rx_ssrc))
+		goto failed;
+	if (rx)
+		v->dec = call_vp8_open(threads, FALSE);
+	if (rx && !v->dec)
 		goto failed;
 	v->need_key = rx != NULL;
 	if (rx)

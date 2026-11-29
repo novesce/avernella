@@ -1048,6 +1048,7 @@ static void test_vault_spawned_child_ecdh(void)
 {
 	struct avernella_sandbox_opts opts;
 	struct avernella_worker_proc proc;
+
 	g_autoptr(GError) err = NULL;
 	g_autofree char *outside = NULL;
 	guint8 priv[32], pub[32], got_pub[32], shared[32];
@@ -1061,6 +1062,7 @@ static void test_vault_spawned_child_ecdh(void)
 	close(fd);
 
 	EVP_PKEY *kp = EVP_PKEY_Q_keygen(NULL, NULL, "X25519");
+
 	g_assert_nonnull(kp);
 	g_assert_cmpint(EVP_PKEY_get_raw_private_key(kp, priv, &priv_len), ==,
 			1);

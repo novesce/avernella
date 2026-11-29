@@ -258,6 +258,7 @@ void call_pdtp_dump_stream(const char *dir, const char *service, guint64 stream,
 		return;
 	}
 	char name[48];
+
 	g_snprintf(name, sizeof(name), "%s-%" G_GUINT64_FORMAT ".bin", label,
 		   stream);
 	int fd = openat(dfd, name,
@@ -838,12 +839,13 @@ static gboolean element(struct call_pdtp *d, guint type, const char *service,
 				if (!call_pdtp_read_varint(&p, end, &len))
 					return FALSE;
 				if (byte || !(0x61 & (1u << bit))) {
-					if (!byte)
+					if (!byte) {
 						ext[bit] = len;
-					else if ((guint64)(end - p) < len)
+						continue;
+					}
+					if ((guint64)(end - p) < len)
 						return FALSE;
-					else
-						p += len;
+					p += len;
 					continue;
 				}
 				if ((guint64)(end - p) < len)

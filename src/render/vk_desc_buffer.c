@@ -14,6 +14,7 @@ static void *mapped_at(const struct vk_desc_buffer *d, VkDeviceSize offset)
 VkResult vk_desc_buffer_open(struct vk_ctx *ctx)
 {
 	struct vk_desc_buffer *d = calloc(1, sizeof(*d));
+
 	if (!d)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	ctx->descriptors = d;
@@ -70,6 +71,7 @@ VkResult vk_desc_buffer_open(struct vk_ctx *ctx)
 		return result;
 
 	VkDeviceSize size;
+
 	vkGetDescriptorSetLayoutSizeEXT(ctx->device, d->set, &size);
 	if (size > props.maxResourceDescriptorBufferRange ||
 	    size > props.maxSamplerDescriptorBufferRange)
@@ -121,6 +123,7 @@ VkResult vk_desc_buffer_write(const struct vk_ctx *ctx, uint32_t slot,
 	/* Noncoherent atom ranges may cover adjacent, live array entries. */
 	if (!(d->memory.properties & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
 		VkResult idle = vkQueueWaitIdle(ctx->queue);
+
 		if (idle != VK_SUCCESS)
 			return idle;
 	}
@@ -152,6 +155,7 @@ void vk_desc_buffer_bind(const struct vk_ctx *ctx, VkCommandBuffer cmd,
 	};
 	const uint32_t index = 0;
 	const VkDeviceSize offset = 0;
+
 	vkCmdBindDescriptorBuffersEXT(cmd, 1, &binding);
 	vkCmdSetDescriptorBufferOffsetsEXT(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 					   d->layout, 0, 1, &index, &offset);
@@ -164,6 +168,7 @@ void vk_desc_buffer_bind(const struct vk_ctx *ctx, VkCommandBuffer cmd,
 void vk_desc_buffer_close(struct vk_ctx *ctx)
 {
 	struct vk_desc_buffer *d = ctx->descriptors;
+
 	if (!d)
 		return;
 	for (uint32_t i = 0; i < UI_TEXTURE_SLOTS; i++)

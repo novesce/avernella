@@ -66,7 +66,7 @@ static VkResult create_surface(VkInstance instance, void *window,
 static VkResult init_context(struct vk_present *p, SDL_Window *window,
 			     uint32_t vendor)
 {
-	unsigned count = 0;
+	unsigned int count = 0;
 
 	if (!SDL_Vulkan_GetInstanceExtensions(window, &count, NULL))
 		return VK_ERROR_EXTENSION_NOT_PRESENT;
@@ -132,7 +132,7 @@ static VkResult init_frames(struct vk_present *p)
 	VkSemaphoreCreateInfo semaphore = {
 		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
 	};
-	for (unsigned i = 0; i < VK_PRESENT_SLOTS; i++) {
+	for (unsigned int i = 0; i < VK_PRESENT_SLOTS; i++) {
 		p->slots[i].cmd = commands[i];
 		result = vkCreateSemaphore(device, &semaphore, NULL,
 					   &p->slots[i].acquire);
@@ -571,11 +571,12 @@ struct vk_ctx *vk_present_context(struct vk_present *p)
 VkExtent2D vk_present_extent(struct vk_present *p)
 {
 	int w, h;
+
 	SDL_Vulkan_GetDrawableSize(p->window, &w, &h);
 	if (w <= 0 || h <= 0)
 		return (VkExtent2D){ 0 };
-	if ((unsigned)w == p->drawable.width &&
-	    (unsigned)h == p->drawable.height)
+	if ((unsigned int)w == p->drawable.width &&
+	    (unsigned int)h == p->drawable.height)
 		return p->extent;
 	return (VkExtent2D){ w, h };
 }
@@ -622,10 +623,12 @@ VkResult vk_present_draw_dmabuf(struct vk_present *p,
 	VkExtent2D drawable = vk_present_extent(p);
 	VkRect2D damage = p->damage;
 	bool incremental = p->previous_present;
+
 	p->damage = (VkRect2D){ 0 };
 	p->previous_present = false;
 	VkDeviceAddress address;
 	VkResult result;
+
 	if (p->retired) {
 		result = collect_swapchains(p, false);
 		if (result != VK_SUCCESS)
@@ -711,6 +714,7 @@ VkResult vk_present_draw_dmabuf(struct vk_present *p,
 		      (uint64_t)damage.offset.y + damage.extent.height <=
 			      p->extent.height;
 	VkRect2D area = { .extent = p->extent };
+
 	if (p->retain_images) {
 		/* A fresh chain or unknown delta invalidates every image. */
 		for (uint32_t i = 0; i < p->chain->count; i++)
@@ -828,6 +832,7 @@ struct vk_present *vk_present_open(SDL_Window *window, uint32_t vendor,
 				   bool log, bool opaque)
 {
 	struct vk_present *p = calloc(1, sizeof(*p));
+
 	if (!p)
 		return NULL;
 	p->window = window;
@@ -867,7 +872,7 @@ void vk_present_close(struct vk_present *p)
 		retire_swapchain(p);
 		collect_swapchains(p, true);
 		vkDestroyPipeline(p->ctx.device, p->pipeline, NULL);
-		for (unsigned i = 0; i < VK_PRESENT_SLOTS; i++) {
+		for (unsigned int i = 0; i < VK_PRESENT_SLOTS; i++) {
 			vkDestroySemaphore(p->ctx.device, p->slots[i].acquire,
 					   NULL);
 			vk_buffer_destroy(&p->ctx, &p->slots[i].prims);

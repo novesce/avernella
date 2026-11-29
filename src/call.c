@@ -698,6 +698,7 @@ static gboolean send_preview(struct voice_call *c,
 	if (frame_socket < 0 && !saved)
 		return FALSE;
 	struct line_preview_frame report = preview_info(c, source, image, now);
+
 	if (saved)
 		*saved = report;
 	return !c->restore_preview && frame_socket >= 0 &&
@@ -1079,6 +1080,7 @@ static void sample_send_queue(struct voice_call *c, gint64 now)
 static gboolean send_share_video(struct voice_call *c, gint64 now)
 {
 	struct line_camera_frame image;
+
 	g_autoptr(GError) error = NULL;
 
 	/* Screen damage can arrive too slowly for frame-count based keyframes
@@ -1129,6 +1131,7 @@ static void share_capture(struct voice_call *c, gint64 now)
 	unsigned int width, height;
 	guint64 time;
 	gboolean dma = FALSE;
+
 	g_autoptr(GBytes) frame =
 		line_screencast_take(c->cast, &width, &height, &time, &dma);
 
@@ -2002,8 +2005,10 @@ static void group_camera_start_reply(struct voice_call *c, Slice header,
 			(gint64)result, release, dispatch, data.n,
 			data.n >= 2 ? p[0] * 256 + p[1] : -1, valid, code,
 			count, rx, tx);
-	/* 203 means at least one start failed. Only successful sources are
-	 * listed, so a partial reply can still accept the transmitter. */
+	/*
+	 * 203 means at least one start failed. Only successful sources are
+	 * listed, so a partial reply can still accept the transmitter.
+	 */
 	if (!result && !release && dispatch == 2 && valid && tx &&
 	    (!code || code == 203)) {
 		call_video_keyframe(c->video);
@@ -2036,8 +2041,10 @@ static void setup_group_video(struct voice_call *c,
 		video_unavailable(c);
 		return;
 	}
-	/* The selected payload map fixes camera framing for this session.
-	 * A viewer START can change resolution, but cannot change the map. */
+	/*
+	 * The selected payload map fixes camera framing for this session.
+	 * A viewer START can change resolution, but cannot change the map.
+	 */
 	if (answer->video_map != CALL_GROUP_VIDEO_VP8)
 		call_video_set_group_format(c->video,
 					    answer->video_packet_version ?
@@ -2197,6 +2204,7 @@ static void group_presence(struct voice_call *c, Slice body, guint choice)
 		return;
 	if (c->stats.next) {
 		guint cameras = 0;
+
 		for (guint i = 0; i < presence.members->len; i++)
 			cameras += g_array_index(presence.members,
 						 struct call_group_member, i)
@@ -2284,8 +2292,10 @@ static gboolean group_tx_request(struct voice_call *c, Slice body, Slice header)
 				if (layer != CALL_GROUP_LAYER_UNCHANGED)
 					selected = layer;
 				camera_modes |= 1u << MIN(encoding, 31);
-				/* START requests a fresh picture. Its encoding option
-				 * controls simulcast, not the negotiated RTP format. */
+				/*
+				 * START requests a fresh picture. Its encoding option
+				 * controls simulcast, not the negotiated RTP format.
+				 */
 				if (c->camera || share_is_video(c)) {
 					call_video_keyframe(c->video);
 					refresh_shared_screen(
@@ -2316,8 +2326,10 @@ static gboolean group_tx_request(struct voice_call *c, Slice body, Slice header)
 			c->video ? (guint)call_video_group_rtp_extension(
 					   c->video) :
 				   0);
-	/* The native reply acknowledges the request transaction, including
-	 * repeats. It carries no per-source receive-state records. */
+	/*
+	 * The native reply acknowledges the request transaction, including
+	 * repeats. It carries no per-source receive-state records.
+	 */
 	pb_uint(&reply, 1, 0);
 	pb_uint(&reply, 2, 0);
 	return send_control(c, 4, CALL_GROUP_STRM_RSP, CALL_GROUP_STRM_RSP_ID,
@@ -2376,6 +2388,7 @@ static gboolean join_group(struct voice_call *c,
 			if (*name.p == 'V') {
 				PbField item;
 				Slice session = record.data;
+
 				while (session.n && pb_next(&session, &item)) {
 					if (item.field != 51 || item.type != 2)
 						continue;
@@ -2539,6 +2552,7 @@ static gboolean handle_group(struct voice_call *c,
 
 	if (c->stats.next && c->stats.rejected_controls < 32) {
 		guint64 id = pb_number(hdr, 2, 0);
+
 		if (id && (!scope.p || (s->have_session &&
 					(remote != expected_remote ||
 					 (local && local != expected_local) ||
@@ -3005,8 +3019,10 @@ static void report_video(const struct voice_call *c)
 		call_video_report(video, FALSE);
 }
 
-/* CCFS congestion feedback describes RTP packet sequence ranges. Format 11
- * represents each sequence slot with a one- or two-byte packet element. */
+/*
+ * CCFS congestion feedback describes RTP packet sequence ranges. Format 11
+ * represents each sequence slot with a one- or two-byte packet element.
+ */
 static void group_feedback_blocks(struct voice_call *c, const guint8 *p,
 				  gsize size, guint fmt)
 {
@@ -3081,6 +3097,7 @@ static void group_rtcp(struct voice_call *c, Slice packet, gint64 arrival)
 
 			if (changed) {
 				guint ms = c->feedback->interval_ms;
+
 				c->next_group_feedback =
 					ms && c->feedback->active_streams ?
 						arrival + ms * 1000 :
@@ -3177,11 +3194,7 @@ static void report_group_share(struct voice_call *c)
 
 	call_pdtp_share_rx_stats(c->data, &rx);
 	g_printerr(
-		"group-stats share requests=%u capture-open=%d captured=%u capture-errors=%u "
-		"screen-tx-rtp=%u screen-tx-frames=%u subscribed=%d "
-		"screen-rx-frames=%u native-rx-chunks=%u native-rx-messages=%u "
-		"native-rx-rejected=%u native-rx-frames=%u native-need-key=%d preview=%d "
-		"untagged=%u other-source=%u attributed=%u in-order=%u delivered=%u\n",
+		"group-stats share requests=%u capture-open=%d captured=%u capture-errors=%u screen-tx-rtp=%u screen-tx-frames=%u subscribed=%d screen-rx-frames=%u native-rx-chunks=%u native-rx-messages=%u native-rx-rejected=%u native-rx-frames=%u native-need-key=%d preview=%d untagged=%u other-source=%u attributed=%u in-order=%u delivered=%u\n",
 		c->stats.cast_requests, !!c->cast, c->stats.cast_frames,
 		c->stats.cast_errors, c->stats.screen_packets_sent,
 		c->stats.screen_pictures_sent, !!(v && v->peer.ssrc),
@@ -3191,6 +3204,19 @@ static void report_group_share(struct voice_call *c)
 		c->share_rx && call_share_decoder_keyframe_needed(c->share_rx),
 		g_atomic_int_get(&c->task->preview_visible), rx.untagged,
 		rx.other_source, rx.attributed, rx.in_order, rx.delivered);
+}
+
+/* An authenticated data-channel packet, for the group or as 1-to-1 media. */
+static void data_received(struct voice_call *c, const guint8 *data,
+			  gint64 arrival, const struct call_endpoint *source)
+{
+	if (!c->group) {
+		media_received(c, &c->data_route, source);
+		return;
+	}
+	group_packet_received(c, data, arrival);
+	if (c->stats.next)
+		c->stats.data_accepted++;
 }
 
 static gboolean run_call(struct voice_call *c, GError **e)
@@ -3338,6 +3364,7 @@ static gboolean run_call(struct voice_call *c, GError **e)
 		}
 		if (c->stats.next && now >= c->stats.next) {
 			struct group_video *v = c->conference_video;
+
 			report_group_share(c);
 			g_printerr(
 				"group-stats mic-packets=%u mic-above-noise=%u audio-rx=%u video-rtp=%u video-auth=%u frames=%u subscribed=%d muted=%d camera-tx=%u data-rtp=%u\n",
@@ -3575,19 +3602,11 @@ static gboolean run_call(struct voice_call *c, GError **e)
 				c->stats.data_packets++;
 			if (c->data && call_pdtp_matches(c->data, data, n)) {
 				if (call_pdtp_receive(c->data, data, n,
-						      arrival)) {
-					if (c->group) {
-						group_packet_received(c, data,
-								      arrival);
-						if (c->stats.next)
-							c->stats.data_accepted++;
-					} else {
-						media_received(c,
-							       &c->data_route,
-							       &source);
-					}
-				} else if (c->video_trace.enabled &&
-					   c->data_traced++ < 100)
+						      arrival))
+					data_received(c, data, arrival,
+						      &source);
+				else if (c->video_trace.enabled &&
+					 c->data_traced++ < 100)
 					g_printerr(
 						"line-call pdtp rx unauthenticated bytes=%zd\n",
 						n);
@@ -3645,8 +3664,10 @@ static gboolean run_call(struct voice_call *c, GError **e)
 			if (ok) {
 				if (c->stats.next && !video)
 					c->stats.audio_played++;
-				/* Receive authenticated mixer media from any port. The
-				 * microphone and camera use the assigned conference relay. */
+				/*
+				 * Receive authenticated mixer media from any port. The
+				 * microphone and camera use the assigned conference relay.
+				 */
 				if (c->group) {
 					if (!video)
 						group_packet_received(
@@ -3806,10 +3827,9 @@ static void release_session(struct voice_call *c, guint rel_code,
 		}
 	}
 	if (c->stats.next || !g_strcmp0(g_getenv("LINE_CALL_DEBUG"), "1"))
-		g_printerr("line-call release group=%d rel_code=%u releaser=%s "
-			   "media=%u confirmed=%d attempts=%u\n",
-			   group, rel_code, releaser, media, confirmed,
-			   attempts);
+		g_printerr(
+			"line-call release group=%d rel_code=%u releaser=%s media=%u confirmed=%d attempts=%u\n",
+			group, rel_code, releaser, media, confirmed, attempts);
 }
 
 static gpointer voice_thread(gpointer data)
@@ -4165,6 +4185,7 @@ static gboolean setup_relay(struct voice_call *c, const char *host,
 static J *launch_call(struct voice_call *c, GError **e)
 {
 	g_autofree char *chat = g_strdup(c->info.target);
+
 	g_autoptr(J) members = g_steal_pointer(&c->group_route.members);
 	struct call_task *task = g_new0(struct call_task, 1);
 

@@ -97,6 +97,7 @@ static gboolean parse_route(J *reply, struct call_group_route *route,
 		return group_error(
 			error, "LINE did not supply a group call relay key.");
 	gsize size;
+
 	g_autofree guint8 *public = g_base64_decode(mpkey, &size);
 
 	if (size != 33 || (public[0] != 2 && public[0] != 3))
@@ -153,6 +154,7 @@ static J *member_ids(J *state)
 	if (!json_object_is_type(list, json_type_array))
 		return NULL;
 	J *members = json_object_new_array();
+
 	g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
 	size_t count = MIN(json_object_array_length(list), 500);
 
@@ -220,8 +222,10 @@ static void pair(Pb *out, guint field, guint first, guint second)
 static void offer_stream(Pb *offer, guint index, gboolean video)
 {
 	static const char *const labels[] = { "A", "V", "D" };
-	/* Video offers the HD layer ceiling of LINE Android: 3000 kbit/s at
-	 * 30 frames/s. Viewers request smaller layers for their tile sizes. */
+	/*
+	 * Video offers the HD layer ceiling of LINE Android: 3000 kbit/s at
+	 * 30 frames/s. Viewers request smaller layers for their tile sizes.
+	 */
 	static const guint bitrates[] = { 32, 3000, 2000 };
 	static const guint codecs[] = { 1, CALL_GROUP_VIDEO_SVC, 6 };
 	guint receive = 103 + 10 * index, transmit = 203 + 10 * index;

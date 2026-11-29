@@ -155,6 +155,7 @@ int main(void)
 							  &height),
 				==, 0);
 		gsize size = (gsize)width * height * sizeof(*capture);
+
 		g_autofree guint32 *retained = g_malloc(size);
 		g_autofree guint32 *fresh = g_malloc(size);
 

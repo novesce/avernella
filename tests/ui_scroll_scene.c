@@ -484,6 +484,7 @@ static void group_preview(const char *chat, gint64 decoded,
 	};
 	unsigned int luma = preview.width * preview.height;
 	gsize bytes = line_camera_i420_size(preview.width, preview.height);
+
 	g_autofree guint8 *pixels = g_malloc(bytes);
 	struct line_camera_frame image;
 	struct line_preview_frame received;
@@ -1182,6 +1183,7 @@ static void check_scrollbars(void)
 					     &maximum));
 	for (int i = 0; i < 25; i++) {
 		Json *row = json_object_new_object();
+
 		g_autofree char *id = g_strdup_printf("fixture-%d", i);
 
 		json_object_object_add(row, "id", json_object_new_string(id));

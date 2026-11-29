@@ -798,8 +798,10 @@ static void assert_tx_paused(Slice report, guint32 ssrc, gboolean paused)
 	g_error("No transmit state for the fixture source");
 }
 
-/* A group relay sends data control independently of microphone activity.
- * Check both feedback transports over the call's actual UDP socket. */
+/*
+ * A group relay sends data control independently of microphone activity.
+ * Check both feedback transports over the call's actual UDP socket.
+ */
 static void group_data_exchange(struct fake_relay *r, const guint8 *local,
 				const guint8 *remote, guint8 pt,
 				guint32 rx_ssrc, guint32 tx_ssrc)
@@ -840,6 +842,7 @@ static void group_data_exchange(struct fake_relay *r, const guint8 *local,
 				guint16 first = (packet[off + 6] << 8) |
 						packet[off + 7];
 				guint32 id;
+
 				memcpy(&id, packet + off, 4);
 				off += 8;
 				for (guint j = 0; j < count; j++) {
@@ -965,6 +968,7 @@ static void group_call(gconstpointer args)
 	};
 	Line session = { .mid = (char *)self };
 	struct fake_relay relay = { 0 };
+
 	g_autoptr(GError) error = NULL;
 
 	g_assert_true(line_group_voice_enabled());
@@ -986,6 +990,7 @@ static void group_call(gconstpointer args)
 	gboolean trial = mode == 3 || mode == 4;
 	enum call_video_rtp_extension format = CALL_VIDEO_RTP_EXT_NONE;
 	guint map = CALL_GROUP_VIDEO_VP8;
+
 	if (mode == 8) {
 		format = CALL_VIDEO_RTP_EXT_VED;
 		map = CALL_GROUP_VIDEO_SVC;
@@ -1039,6 +1044,7 @@ static void group_call(gconstpointer args)
 	memset(relay.info.session, 0xaf, sizeof(relay.info.session));
 
 	Pb provisional = { 0 };
+
 	emit_peer(&relay, CALL_GROUP_PARTICIPATE_RSP, 0x224e, &provisional,
 		  TRUE);
 	g_assert_false(
@@ -1168,6 +1174,7 @@ static void group_call(gconstpointer args)
 			==, (int)query_wire.n);
 
 	guint8 tx[30], rx[30], packet[2048];
+
 	call_group_media_key("AUDIO", local_key.p, tx);
 	call_group_media_key("AUDIO", remote_key, rx);
 	srtp_t sink = peer_context(tx, FALSE), source = peer_context(rx, TRUE);
@@ -1290,6 +1297,7 @@ static void group_call(gconstpointer args)
 		g_clear_error(&error);
 	}
 	gint64 leaving = g_get_monotonic_time();
+
 	g_autoptr(J) left = line_voice_hangup(&error);
 	g_assert_no_error(error);
 	g_assert_cmpstr(strfield(left, "state"), ==, "ended");
@@ -1627,8 +1635,10 @@ static void request_group_camera(struct fake_relay *relay, guint32 ssrc,
 	pb_uint(&stream, 3, ssrc);
 	pb_uint(&stream, 6, encoding);
 	if (format == CALL_VIDEO_RTP_EXT_VED) {
-		/* Android requested a class-1 VP8A camera after the relay
-		 * acknowledged the laptop's stream in the live group call. */
+		/*
+		 * Android requested a class-1 VP8A camera after the relay
+		 * acknowledged the laptop's stream in the live group call.
+		 */
 		Pb layer = { 0 };
 
 		pb_uint(&layer, 1, 1);
@@ -1682,8 +1692,10 @@ static void expect_group_camera_restart(struct fake_relay *relay,
 				       peer_display, &decoded)) {
 			assert_camera_map(&packet, format);
 			if (format == CALL_VIDEO_RTP_EXT_VED) {
-				/* The Android receive filter resolves class 1 from
-				 * spatial and temporal IDs 1/1 on each fragment. */
+				/*
+				 * The Android receive filter resolves class 1 from
+				 * spatial and temporal IDs 1/1 on each fragment.
+				 */
 				g_assert_cmphex(packet.p[22] & 0xfc, ==, 0x24);
 				g_assert_cmphex(packet.p[26] & 0xfc, ==, 0x24);
 				g_assert_cmpuint(packet.p[23] >> 5, ==, 1);
@@ -2079,6 +2091,7 @@ static void video_exchange(int fd, const struct fake_relay *r, EVP_PKEY *key,
 	g_assert_true(endpoint.got_frame);
 	/* The same captured frames feed the window's local preview. */
 	int width = 0, height = 0;
+
 	g_autoptr(GBytes) self =
 		line_call_take_self_frame(peer, &width, &height);
 
@@ -2248,6 +2261,7 @@ static void share_exchange(int fd, const struct fake_relay *r, EVP_PKEY *media,
 			   Slice local_material)
 {
 	guint8 tx[30], rx[30];
+
 	g_autoptr(GError) error = NULL;
 
 	g_assert_true(call_video_keys(
@@ -3230,9 +3244,11 @@ static void incoming(gconstpointer mode)
 	if (decline) {
 		g_assert_cmpuint(pb_number(hdr, 2, 0), ==, 0x2145);
 		Slice rel_body = pb_data(pb_data(cc, 2), 7);
+
 		g_assert_cmpuint(pb_number(rel_body, 1, 0), ==, 3);
 		g_assert_false(audio_active);
 		Pb rel_rsp = { 0 };
+
 		pb_uint(&rel_rsp, 1, 0);
 		pb_uint(&rel_rsp, 2, 0);
 		echo_response(&r, hdr, 8, 0x2245, &rel_rsp, FALSE);
@@ -3529,6 +3545,7 @@ static GBytes *pdtp_wire(const guint8 *payload, gsize n, guint16 seq)
 static void pdtp_official_packets(void)
 {
 	struct pdtp_peer a;
+
 	g_autoptr(GByteArray) p = g_byte_array_new();
 	guint8 data[120];
 
@@ -3556,6 +3573,7 @@ static void pdtp_official_packets(void)
 				       0x2f, 0x8a, 0x00, 0x63 };
 	g_byte_array_append(p, head, sizeof(head));
 	gsize group = p->len;
+
 	g_byte_array_append(p, (const guint8[]){ 0x40, 0x00, 0x02 }, 3);
 	/* Start of a message: flags 0x5b, extensions 0x40, 0x10, 0x08, 0x02, 0x01. */
 	g_byte_array_append(

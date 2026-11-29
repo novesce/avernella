@@ -916,6 +916,7 @@ GBytes *line_download_attachment(Line *s, J *message, GError **error)
 	const char *id = strfield(message, "4");
 	const char *to = strfield(message, "2");
 	gboolean square = line_is_square_chat(to);
+
 	g_autoptr(GBytes) bytes = NULL;
 
 	if (want_original_image(message)) {

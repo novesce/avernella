@@ -146,7 +146,9 @@ static GBytes *search_transfer(Line *s, const char *url, GError **error)
 	g_autoptr(J) profile =
 		line_rpc(s, "/S4", "getProfile", profile_args, &profile_error);
 	const char *region = strfield(profile, "12");
+
 	g_autofree char *info = search_info(s, region);
+
 	g_autoptr(GError) channel_error = NULL;
 	g_autoptr(LineSecret) channel = search_channel_token(s, &channel_error);
 

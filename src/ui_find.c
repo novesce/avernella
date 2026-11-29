@@ -6,11 +6,10 @@
 #include "ui_motion.h"
 #include <string.h>
 
-enum {
-	INK = UI_HEADING,
-	MUTED = UI_MUTED,
-	PANEL = UI_DIALOG
-};
+/* Theme colors can change at run time, so these are not enum constants. */
+#define INK UI_HEADING
+#define MUTED UI_MUTED
+#define PANEL UI_DIALOG
 
 enum search_control {
 	INPUT,

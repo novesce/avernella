@@ -138,6 +138,31 @@ Both layouts use Avernella’s dark plum surfaces and default to Pink. The chose
 
 The choice is read once at start (`ui_theme_init()`) from `~/.config/avernella/layout`: the file containing exactly `avernella\n` selects the Avernella theme, and anything else selects LINE. `ui_theme_toggle()` writes the file atomically and flips the theme. `ui_theme_changed()` in `ui.c` then fixes scroll offsets for the new row height (`ui_chat_row_height()`) and relayouts.
 
+### Custom colors
+
+Under **User Settings → Appearance**, **Custom accent** and **Background color** each show a swatch of the color in use and a **Choose color** button that opens a color picker below it (one at a time; the button then reads **Done**). The picker, drawn in `ui_profile.c`, has:
+
+- a square where saturation runs left to right and brightness bottom to top, with a hue bar underneath. Dragging either shows the color across the window at once with `ui_theme_preview()`, which saves nothing, and releasing the mouse saves it. Closing the settings mid-drag saves too.
+- twelve suggested colors. A tap saves at once. The suggested backgrounds are all dark enough.
+- a hex field with **Apply** for people who know the code: `#RRGGBB`, `RRGGBB`, `#RGB` or `RGB`, with optional spaces around it and nothing else (`ui_theme_parse_hex()`). Enter applies it and Escape puts back the color in use.
+
+A picked color never fails. A background too light for the text is darkened, keeping its hue, by `ui_theme_readable_background()`, and an accent too dark for the background is lightened by `ui_theme_visible_accent()`. The note under the page says so ("Darkened so text stays readable."). In the background square, the colors that would be darkened are shown dimmed and striped, from `ui_theme_background_readable()`. The square and hue bar are Cairo images, one pixel per point, kept until the hue, the size or the field changes. Only a typed hex color can be refused, as below.
+
+**Reset** appears while a custom color is saved and returns to the preset. Picking Pink, Blue, Mint or Amber also drops a custom accent. Everything works the same in the LINE and Avernella layouts and at compact width, where Reset moves under the button and the picker takes the full width.
+
+The colors are saved as `#RRGGBB\n` in `$XDG_CONFIG_HOME/avernella/accent-color` and `background-color`, and Reset deletes the file. `ui_theme_init()` reads them at start and ignores a file that does not parse or that would fail the checks below, so a damaged file never applies anything.
+
+Everything that depends on these colors is derived from them in `apply()` in `ui_theme.c`:
+
+| Chosen | Derived | How |
+| ------ | ------- | --- |
+| Accent | hover, text on the accent, selected row, text selection | Hover mixes 30% white into the accent. Text on the accent is a dark shade of the accent or white, whichever contrasts more. The selected row and text selection mix the accent into the background, backing off until headings keep 4.5:1. |
+| Background | rail, sidebar, panel, dialog, input, raised, divider, hover, and the heading, body, muted and subtle text | The surfaces keep the background's hue and saturation and step its HSL lightness as the built-in plum ramp does (darker surfaces scale it, lighter ones add to it). Text keeps fixed light levels in the background's hue. |
+
+The setters refuse, with a short message and no change, a string that is not a color, a background where muted text would fall under 4.5:1 or body text on bubbles under 4.5:1 (roughly anything lighter than `#404040`), and an accent under 3:1 against the background. The interface is designed light-on-dark, so a light background is not offered. Without custom colors the surfaces are exactly the built-in constants (`UI_DEFAULT_*`). Danger red, online green, the avatar shades and the video player keep their fixed colors.
+
+Because the surfaces can now change at run time, `UI_BG`, `UI_PANEL`, `UI_HEADING` and the other surface and text names read `ui_surface`, and the accent names read `ui_accent`. They are not compile-time constants: use `#define` aliases, not `enum` members, for them. `ui_theme_changed()` drops cached history and rail images after a change.
+
 When you add a surface, use the palette constants rather than new literals, and test both themes.
 
 ## Interface language
@@ -236,7 +261,7 @@ All in [`ui_media.c`](../../src/ui_media.c):
 [`ui_profile.c`](../../src/ui_profile.c):
 
 - **Profile popout** (`ui_profile_open()`): opened from a sender's avatar or name, or a one-to-one chat header. It shows the picture on a banner tinted from the picture's colors, names, badges and status message, with Message, Add Friend and Block or Unblock.
-- **User Settings** (`ui_settings_open()`, Ctrl+,): My Account, Profiles (avatar, name and status editors with a live preview and an unsaved-changes bar), Privacy & Safety, Notifications (desktop notifications and sounds), Keybinds, and Appearance (theme, reduced motion, language). Ctrl+↑ and Ctrl+↓ move between sections, and Escape closes.
+- **User Settings** (`ui_settings_open()`, Ctrl+,): My Account, Profiles (avatar, name and status editors with a live preview and an unsaved-changes bar), Privacy & Safety, Notifications (desktop notifications and sounds), Keybinds, and Appearance (theme, accent, a color picker for a custom accent and background, reduced motion, language). Ctrl+↑ and Ctrl+↓ move between sections, and Escape closes.
 - **Inbox** (`ui_inbox_open()`): incoming friend requests with accept and ignore, and recent adds.
 - **Toast:** a card at the bottom right when someone adds you or sends a request (`ui_profile_toast_draw()`).
 - **Live updates:** the `self`, `contact`, `friend_added` and `friend_request` events patch the open card, the chat row and the Inbox in place (`ui_profile_packet()`).

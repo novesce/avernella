@@ -172,6 +172,7 @@ char *ui_lang_date(GDateTime *when, const char *format)
 		return g_date_time_format(when, format);
 	int month = g_date_time_get_month(when) - 1;
 	int day = g_date_time_get_day_of_week(when) - 1;
+
 	g_autoptr(GString) local = g_string_new(NULL);
 
 	/* Spell out names here; GLib formats them from the C locale. */

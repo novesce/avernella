@@ -236,6 +236,7 @@ static void background_requested(GObject *source, GAsyncResult *result,
 				 gpointer data)
 {
 	GDBusConnection *bus = G_DBUS_CONNECTION(source);
+
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GVariant) reply =
 		g_dbus_connection_call_finish(bus, result, &error);

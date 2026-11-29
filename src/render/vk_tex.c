@@ -95,6 +95,7 @@ static VkResult stage_image(const struct vk_ctx *ctx,
 		return result;
 	memcpy(source.mapped, pixels, bytes);
 	VkCommandPool pool = VK_NULL_HANDLE;
+
 	result = vk_buffer_flush(ctx, &source);
 	if (result != VK_SUCCESS)
 		goto done;
@@ -112,6 +113,7 @@ static VkResult stage_image(const struct vk_ctx *ctx,
 		.commandBufferCount = 1,
 	};
 	VkCommandBuffer cmd;
+
 	result = vkAllocateCommandBuffers(ctx->device, &alloc, &cmd);
 	if (result != VK_SUCCESS)
 		goto done;

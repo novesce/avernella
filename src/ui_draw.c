@@ -403,7 +403,7 @@ static double button_depth(Rect r)
 	return press.depth;
 }
 
-static int blend(guint a, guint b, double v)
+static guint blend(guint a, guint b, double v)
 {
 	if (v <= 0.)
 		return a;
@@ -974,7 +974,7 @@ static Editor password_mask(GString *mask)
 {
 	Editor *password = &ui.login_password;
 	const char *p = password->value->str;
-	const char bullet[] = "•";
+	static const char bullet[] = "•";
 	int stride = sizeof(bullet) - 1;
 	int cursor = g_utf8_pointer_to_offset(p, p + password->cursor);
 	int anchor = g_utf8_pointer_to_offset(p, p + password->anchor);
@@ -2544,6 +2544,7 @@ static void prepare_bubbles(Rect area)
 		return;
 	ui_forget_history();
 	size_t count = ui.history ? json_object_array_length(ui.history) : 0;
+
 	g_autoptr(GHashTable) by_id = g_hash_table_new(g_str_hash, g_str_equal);
 
 	for (size_t i = 0; i < count; i++) {
@@ -2776,9 +2777,11 @@ static void prepare_bubbles(Rect area)
 
 		if (reactions &&
 		    json_object_is_type(reactions, json_type_object)) {
-			const char *k[] = { "nice",    "love", "fun",
-					    "amazing", "sad",  "omg" },
-				   *v[] = { "👍", "♥", "😄", "✨", "😢", "😮" };
+			static const char *const k[] = { "nice", "love",
+							 "fun",	 "amazing",
+							 "sad",	 "omg" };
+			static const char *const v[] = { "👍", "♥",  "😄",
+							 "✨", "😢", "😮" };
 			g_autoptr(GString) line = g_string_new(NULL);
 			for (guint j = 0; j < G_N_ELEMENTS(k); j++) {
 				int n = json_object_get_int(
@@ -3736,8 +3739,10 @@ static void header_icon(Rect r, enum header_icon kind, gboolean focus)
 	gboolean hover = hovered(r);
 	guint ink = hover || focus ? UI_ACCENT_HOVER : UI_MUTED;
 	double x = r.x + (r.w - 24) / 2., y = r.y + (r.h - 24) / 2.;
-	const char *tips[] = { _("Start Voice Call"), _("Start Video Call"),
-			       _("Search"), _("Member List"), _("More") };
+	static const char *const tips[] = { N_("Start Voice Call"),
+					    N_("Start Video Call"),
+					    N_("Search"), N_("Member List"),
+					    N_("More") };
 
 	if (focus)
 		active_ring(r);
@@ -3762,7 +3767,7 @@ static void header_icon(Rect r, enum header_icon kind, gboolean focus)
 		break;
 	}
 	if (hover)
-		tooltip(r, tips[kind], FALSE);
+		tooltip(r, _(tips[kind]), FALSE);
 }
 
 static void glyph_smile(Rect e, guint ink)

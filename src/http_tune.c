@@ -44,7 +44,8 @@ static void share_lock(CURL *handle, curl_lock_data data,
 
 static void share_unlock(CURL *handle, curl_lock_data data, void *user)
 {
-	(void)handle, (void)user;
+	(void)handle;
+	(void)user;
 	g_mutex_unlock(&share_locks[data]);
 }
 

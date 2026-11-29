@@ -207,6 +207,7 @@ Avernella เก็บข้อมูลน้อยมาก ข้อควา
 | `$XDG_STATE_HOME/avernella/session.new` | worker | ไฟล์ชั่วคราวระหว่างการบันทึกแบบ atomic |
 | `$XDG_STATE_HOME/avernella/lists-<sha256(MID)>.json` | UI, [`chat_lists.c`](../../src/chat_lists.c) | การตั้งค่าแชตของแต่ละบัญชี: `folders`, `view` (โฟลเดอร์ที่เลือก), `pins`, `muted`, `bindings` (ปุ่มลัดที่เปลี่ยน), `notify`, `sounds`, `motion` |
 | `$XDG_CONFIG_HOME/avernella/layout` (ค่าเริ่มต้น `~/.config/avernella/`) | UI, [`ui_theme.c`](../../src/ui_theme.c) | `avernella\n` หมายถึงเลือกธีม Avernella ค่าอื่นหรือไม่มีไฟล์หมายถึงธีม LINE ซึ่งเป็นค่าเริ่มต้น |
+| `$XDG_CONFIG_HOME/avernella/accent-color`, `background-color` | UI, [`ui_theme.c`](../../src/ui_theme.c) | สีเน้นหรือสีพื้นหลังที่กำหนดเองในรูป `#RRGGBB\n` ไม่มีไฟล์หมายถึงใช้สีชุดสำเร็จ ดู [สีที่กำหนดเอง](ui.md#สีที่กำหนดเอง) |
 | `$XDG_CONFIG_HOME/avernella/` | UI, [`ui_lang.c`](../../src/ui_lang.c) | ภาษาของส่วนติดต่อที่เลือก |
 | `$XDG_RUNTIME_DIR/avernella/` | UI, [`clipboard_paste.c`](../../src/clipboard_paste.c) | รูปที่วางเพื่อเตรียมส่ง ลบทิ้งหลังส่งหรือเมื่อปิดหน้าตัวอย่าง |
 | `~/.cache/avernella/liff-profiles/<account-hash>`, `~/.local/share/avernella/liff-profiles/<account-hash>` | โปรแกรมเบราว์เซอร์ | แคช HTTP และคุกกี้ของ WebKit สำหรับแอป LINE |

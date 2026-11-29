@@ -48,11 +48,10 @@ static struct {
 		more, back;
 } view;
 
-enum {
-	PANEL = UI_DIALOG,
-	INK = UI_HEADING,
-	MUTED = UI_MUTED
-};
+/* Theme colors can change at run time, so these are not enum constants. */
+#define PANEL UI_DIALOG
+#define INK UI_HEADING
+#define MUTED UI_MUTED
 
 #define FOCUS UI_ACCENT
 

@@ -9,9 +9,10 @@
 
 #define OBJECT "\xef\xbf\xbc"
 
+#define INK UI_HEADING
+#define MUTED UI_MUTED
+
 enum {
-	INK = UI_HEADING,
-	MUTED = UI_MUTED,
 	MAX_SPANS = 1024
 };
 

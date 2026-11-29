@@ -85,14 +85,12 @@ struct call_vp8_jetson *call_vp8_jetson_open(guint width, guint height,
 		return NULL;
 
 	struct call_vp8_jetson *e = g_new0(struct call_vp8_jetson, 1);
+
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GstCaps) input = NULL;
 
 	e->pipeline = gst_parse_launch(
-		"appsrc name=input format=time is-live=true ! nvvidconv ! "
-		"video/x-raw(memory:NVMM),format=I420 ! nvv4l2vp8enc name=vp8 ! "
-		"video/x-vp8 ! appsink name=output sync=false async=false "
-		"max-buffers=1 enable-last-sample=false",
+		"appsrc name=input format=time is-live=true ! nvvidconv ! video/x-raw(memory:NVMM),format=I420 ! nvv4l2vp8enc name=vp8 ! video/x-vp8 ! appsink name=output sync=false async=false max-buffers=1 enable-last-sample=false",
 		&error);
 	if (error || !e->pipeline)
 		goto failed;
