@@ -6,7 +6,7 @@
 
 Avernella is an independent Linux desktop client compatible with LINE personal accounts. It is written in C and runs directly on Linux. Avernella has no affiliation with LY Corporation. The LINE name identifies the service it connects to.
 
-Avernella uses LINE’s companion protocol for personal accounts. LINE controls access and keeps its suspension criteria private, so the account risk of using this client is unknown. For an account where losing access would be serious, use an official LINE app. [LINE’s terms](https://terms.line.me/line_terms?lang=en) · [LINE’s suspension policy](https://help.line.me/line/smartphone?contentId=200002135&lang=en)
+Avernella uses LINE’s companion protocol for personal accounts. LINE controls access and keeps its suspension criteria private, so the account risk of using this client is unknown. For an account where losing access would be serious, use an official LINE app. Avernella is free software under the GNU GPL version 3 or later and comes with ABSOLUTELY NO WARRANTY; see [LICENSE](LICENSE). [LINE’s terms](https://terms.line.me/line_terms?lang=en) · [LINE’s suspension policy](https://help.line.me/line/smartphone?contentId=200002135&lang=en)
 
 How the app is built and how LINE's service works, from sign-in and sync to Letter Sealing, media, official-account messages, LINE apps and calls, is documented in [docs/](docs/README.md), in [English](docs/en/README.md) and [Thai (ภาษาไทย)](docs/th/README.md).
 
