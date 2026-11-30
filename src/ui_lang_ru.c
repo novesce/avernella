@@ -1029,6 +1029,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "Не отслеживать" },
 	{ "Follow", "Отслеживать" },
 	{ "Reply in thread", "Ответить в ветке" },
+	{ "Show posts", "Показать публикации" },
+	{ "Hide posts", "Скрыть публикации" },
+	{ "Create rooms", "Создавать комнаты" },
+	{ "Change room member limits", "Менять лимит участников комнат" },
+	{ "Create posts", "Создавать публикации" },
+	{ "Mention everyone with @All", "Упоминать всех через @All" },
+	{ "Remove members", "Удалять участников" },
+	{ "All members", "Все участники" },
+	{ "Admin and co-admins", "Админ и соадмины" },
+	{ "Admin only", "Только админ" },
+	{ "Permissions…", "Права…" },
+	{ "Permissions", "Права" },
+	{ "Loading permissions…", "Загрузка прав…" },
+	{ "Permissions saved.", "Права сохранены." },
+	{ "Choose a time", "Выберите время" },
+	{ "Choose a date", "Выберите дату" },
+	{ "Choose a date and time", "Выберите дату и время" },
 };
 
 const struct ui_lang_table ui_lang_ru = {

@@ -212,17 +212,59 @@ static void postback(void)
 	json_object_object_add(meta, "FLEX_JSON", json_object_new_string(CARD));
 	use(steps, G_N_ELEMENTS(steps));
 	g_autoptr(J) ack = line_send_postback(&s, BOT, "61", message,
-					      "a=1&b=two words", &error);
+					      "a=1&b=two words", NULL, &error);
 	g_assert_no_error(error);
 	g_assert_cmpstr(strfield(ack, "displayText"), ==, "Yes!");
 	g_assert_cmpuint(calls, ==, nsteps);
 	/* Data the card does not carry, and our own messages, are refused. */
-	g_assert_null(
-		line_send_postback(&s, BOT, "61", message, "a=2", &error));
+	g_assert_null(line_send_postback(&s, BOT, "61", message, "a=2", NULL,
+					 &error));
 	g_clear_error(&error);
 	json_object_object_add(message, "1", json_object_new_string(SELF));
 	g_assert_null(line_send_postback(&s, BOT, "61", message,
-					 "a=1&b=two words", &error));
+					 "a=1&b=two words", NULL, &error));
+	g_assert_cmpuint(calls, ==, nsteps);
+}
+
+#define PICKER                                                             \
+	"{\"type\":\"bubble\",\"footer\":{\"type\":\"box\",\"contents\":[" \
+	"{\"type\":\"button\",\"action\":{\"type\":\"datetimepicker\","    \
+	"\"label\":\"When\",\"data\":\"slot\",\"mode\":\"date\","          \
+	"\"min\":\"2026-01-01\",\"max\":\"2026-12-31\"}}]}}"
+
+static void datetime_postback(void)
+{
+	static const struct rpc_step steps[] = {
+		/* zv1.o: /datetimepicker with _data, _mode and _date. */
+		{ "/S4", "sendPostback",
+		  "{\"2\":{\"1\":\"62\",\"2\":\"linepostback://postback/"
+		  "datetimepicker?_data=slot&_mode=date&_date=2026-11-30\","
+		  "\"3\":\"" BOT "\",\"4\":\"" BOT "\"}}",
+		  "{}" },
+	};
+	g_autoptr(GError) error = NULL;
+	g_autoptr(J) message = obj();
+	J *meta = obj();
+	Line s = session();
+
+	json_object_object_add(message, "1", json_object_new_string(BOT));
+	json_object_object_add(message, "18", meta);
+	json_object_object_add(meta, "FLEX_JSON",
+			       json_object_new_string(PICKER));
+	use(steps, G_N_ELEMENTS(steps));
+	g_autoptr(J) ack = line_send_postback(&s, BOT, "62", message, "slot",
+					      "2026-11-30", &error);
+	g_assert_no_error(error);
+	/* Wrong shape, outside min/max, or a plain postback's data. */
+	g_assert_null(line_send_postback(&s, BOT, "62", message, "slot",
+					 "30/11/2026", &error));
+	g_clear_error(&error);
+	g_assert_null(line_send_postback(&s, BOT, "62", message, "slot",
+					 "2027-01-01", &error));
+	g_clear_error(&error);
+	g_assert_null(line_send_postback(&s, BOT, "62", message, "slot", NULL,
+					 &error));
+	g_clear_error(&error);
 	g_assert_cmpuint(calls, ==, nsteps);
 }
 
@@ -354,6 +396,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/chat-settings/hide-and-delete", hide_and_delete);
 	g_test_add_func("/chat-settings/reactions", reactions);
 	g_test_add_func("/chat-settings/postback", postback);
+	g_test_add_func("/chat-settings/datetime-postback", datetime_postback);
 	g_test_add_func("/chat-settings/birthday", birthday);
 	g_test_add_func("/chat-settings/friend-birthday", friend_birthday);
 	g_test_add_func("/chat-settings/buddy-detail", buddy_detail);

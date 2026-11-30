@@ -1030,6 +1030,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "フォロー解除" },
 	{ "Follow", "フォロー" },
 	{ "Reply in thread", "スレッドで返信" },
+	{ "Show posts", "投稿を表示" },
+	{ "Hide posts", "投稿を非表示" },
+	{ "Create rooms", "ルームを作成" },
+	{ "Change room member limits", "ルームの参加人数上限を変更" },
+	{ "Create posts", "投稿を作成" },
+	{ "Mention everyone with @All", "@Allで全員にメンション" },
+	{ "Remove members", "メンバーを退会させる" },
+	{ "All members", "全メンバー" },
+	{ "Admin and co-admins", "管理者と共同管理者" },
+	{ "Admin only", "管理者のみ" },
+	{ "Permissions…", "権限…" },
+	{ "Permissions", "権限" },
+	{ "Loading permissions…", "権限を読み込み中…" },
+	{ "Permissions saved.", "権限を保存しました。" },
+	{ "Choose a time", "時刻を選択" },
+	{ "Choose a date", "日付を選択" },
+	{ "Choose a date and time", "日時を選択" },
 };
 
 const struct ui_lang_table ui_lang_ja = {

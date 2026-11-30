@@ -2274,14 +2274,16 @@ J *line_chat_remove(Line *s, const char *chat, const char *last, gint32 seq,
 	return out;
 }
 
-/* Finds the postback action whose data matches, anywhere in the card. */
-static J *postback_action(J *node, const char *data, int depth)
+/* Finds the action of this type whose data matches, anywhere in the card. */
+static J *postback_action(J *node, const char *type, const char *data,
+			  int depth)
 {
 	if (depth > FLEX_DEPTH || !node)
 		return NULL;
 	if (json_object_is_type(node, json_type_array)) {
 		for (size_t i = 0; i < length(node); i++) {
-			J *hit = postback_action(at(node, i), data, depth + 1);
+			J *hit = postback_action(at(node, i), type, data,
+						 depth + 1);
 
 			if (hit)
 				return hit;
@@ -2290,12 +2292,12 @@ static J *postback_action(J *node, const char *data, int depth)
 	}
 	if (!json_object_is_type(node, json_type_object))
 		return NULL;
-	if (!g_strcmp0(exact_text(node, "type"), "postback") &&
+	if (!g_strcmp0(exact_text(node, "type"), type) &&
 	    !g_strcmp0(exact_text(node, "data"), data))
 		return node;
 	json_object_object_foreach(node, key, value) {
 		(void)key;
-		J *hit = postback_action(value, data, depth + 1);
+		J *hit = postback_action(value, type, data, depth + 1);
 
 		if (hit)
 			return hit;
@@ -2320,16 +2322,50 @@ static void postback_query(GString *url, const char *name, const char *value)
  * sends it: a linepostback://postback URL built only from the action in the
  * message the worker holds, never from the UI.
  */
+/*
+ * A date/time picker's value as the app's aw1.b formats it: "yyyy-MM-dd",
+ * "HH:mm" or "yyyy-MM-dd'T'HH:mm", within the action's min and max.
+ */
+static gboolean picked_value(J *action, const char *mode, const char *value)
+{
+	static const char *const shapes[][2] = {
+		{ "date", "dddd-dd-dd" },
+		{ "time", "dd:dd" },
+		{ "datetime", "dddd-dd-ddTdd:dd" },
+	};
+	const char *shape = NULL;
+
+	for (guint i = 0; i < G_N_ELEMENTS(shapes); i++)
+		if (!g_strcmp0(mode, shapes[i][0]))
+			shape = shapes[i][1];
+	if (!shape || !value || strlen(value) != strlen(shape))
+		return FALSE;
+	for (const char *v = value, *f = shape; *f; v++, f++)
+		if (*f == 'd' ? !g_ascii_isdigit(*v) : *v != *f)
+			return FALSE;
+	const char *min = exact_text(action, "min"),
+		   *max = exact_text(action, "max");
+
+	/* Same-shaped values compare in order as strings. */
+	return (!min || strlen(min) != strlen(value) ||
+		strcmp(value, min) >= 0) &&
+	       (!max || strlen(max) != strlen(value) ||
+		strcmp(value, max) <= 0);
+}
+
 J *line_send_postback(Line *s, const char *chat, const char *id, J *message,
-		      const char *data, GError **error)
+		      const char *data, const char *value, GError **error)
 {
 	g_autoptr(J) card = metadata_object(field(message, "18"), "FLEX_JSON",
 					    FLEX_JSON_LIMIT, FLEX_DEPTH);
 	guint64 numeric;
 	const char *origin = exact_text(message, "1");
 	J *action = data && *data && strlen(data) <= 300 ?
-			    postback_action(card, data, 0) :
+			    postback_action(
+				    card, value ? "datetimepicker" : "postback",
+				    data, 0) :
 			    NULL;
+	const char *mode = exact_text(action, "mode");
 
 	if (!talk_id(chat) || !decimal_message_id(id, &numeric) ||
 	    !talk_id(origin) || *origin != 'u' || !g_strcmp0(origin, s->mid) ||
@@ -2337,6 +2373,38 @@ J *line_send_postback(Line *s, const char *chat, const char *id, J *message,
 		g_set_error_literal(error, LINE_ERROR, 1,
 				    "This button is no longer available.");
 		return NULL;
+	}
+	if (value) {
+		if (!picked_value(action, mode, value)) {
+			g_set_error_literal(
+				error, LINE_ERROR, 1,
+				"Choose a date or time this button accepts.");
+			return NULL;
+		}
+		/* zv1.o: /datetimepicker with _data, _mode and _<mode>. */
+		g_autoptr(GString) picked =
+			g_string_new("linepostback://postback/datetimepicker");
+		g_autofree char *key = g_strconcat("_", mode, NULL);
+
+		postback_query(picked, "_data", data);
+		postback_query(picked, "_mode", mode);
+		postback_query(picked, key, value);
+		g_autoptr(J) args = obj();
+		J *req = obj();
+
+		put(args, "2:obj", req);
+		put(req, "1:str", string(id));
+		put(req, "2:str", string(picked->str));
+		put(req, "3:str", string(chat));
+		put(req, "4:str", string(origin));
+		g_autoptr(J) ack =
+			line_rpc(s, "/S4", "sendPostback", args, error);
+		if (!ack)
+			return NULL;
+		J *out = obj();
+
+		put(out, "id", string(id));
+		return out;
 	}
 	g_autoptr(GString) url = g_string_new("linepostback://postback");
 	static const char *const keys[][2] = {

@@ -972,6 +972,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "取消关注" },
 	{ "Follow", "关注" },
 	{ "Reply in thread", "在话题中回复" },
+	{ "Show posts", "显示帖子" },
+	{ "Hide posts", "隐藏帖子" },
+	{ "Create rooms", "创建聊天室" },
+	{ "Change room member limits", "更改聊天室人数上限" },
+	{ "Create posts", "发布帖子" },
+	{ "Mention everyone with @All", "用 @All 提及所有人" },
+	{ "Remove members", "移除成员" },
+	{ "All members", "所有成员" },
+	{ "Admin and co-admins", "管理员和副管理员" },
+	{ "Admin only", "仅管理员" },
+	{ "Permissions…", "权限…" },
+	{ "Permissions", "权限" },
+	{ "Loading permissions…", "正在加载权限…" },
+	{ "Permissions saved.", "权限已保存。" },
+	{ "Choose a time", "选择时间" },
+	{ "Choose a date", "选择日期" },
+	{ "Choose a date and time", "选择日期和时间" },
 };
 
 const struct ui_lang_table ui_lang_zh_hans = {

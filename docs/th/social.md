@@ -181,3 +181,21 @@ SquareMessage ของข้อความมี `threadInfo` (ฟิลด์
 `squareThread` → `line_square_thread()` อ่านเธรดแบบเดียวกับ `SquareRemoteDataSourceImpl` ของแอป: `getSquareThread` `{1: threadMid, 2: includeRootMessage true}` สำหรับตัวเธรด (state 1 ALIVE, 2 DELETED; `readOnlyAt`) สมาชิกภาพของคุณในเธรด (1 JOINED = ติดตาม) และข้อความต้นเธรด จากนั้นอ่านคำตอบด้วยคำขอ `fetchSquareChatEvents` ของห้องโดยเพิ่ม `9: threadMid` หน้าที่เก่ากว่าใช้ continuation token ที่ worker เก็บไว้ต่อเธรด การเปิดเธรดยังส่ง `markThreadsAsRead` `{1: MID ห้อง}` ด้วย `squareThreadSend` ส่งคำตอบแบบข้อความด้วย `sendSquareThreadMessage` `{1: reqSeq, 2: MID ห้อง, 3: threadMid, 4: SquareMessage {1: Message, 3: fromType SQUARE (3)}}` โดยใช้ `reserve_sequence()` ใหม่ `squareThreadFollow` เรียก `joinSquareThread` หรือ `leaveSquareThread` `{1: MID ห้อง, 2: threadMid}` worker รับเฉพาะเธรดที่เห็นแล้วในห้องนั้น
 
 หน้าเธรดแสดงข้อความต้นเธรด คำตอบ (เก่าสุดอยู่บน และเห็นอันล่าสุด) **Older replies** ช่องตอบ และ **Follow** / **Unfollow** เธรดที่ถูกลบหรือเลย `readOnlyAt` แล้วตอบไม่ได้ คำตอบเป็นข้อความเท่านั้น และหน้านี้ไม่อัปเดตเอง ให้เปิดใหม่เพื่อดูคำตอบใหม่
+
+### โพสต์ของสมาชิกและสิทธิ์ใน OpenChat
+
+**ซ่อนโพสต์** การ์ดโปรไฟล์ของสมาชิก OpenChat (`line_square_member_card()`, `getSquareMember`) รายงาน `contentsHidden` จาก GetSquareMemberResponse ฟิลด์ 4 (ContentsAttribute 1 NONE, 2 CONTENTS_HIDDEN) ปุ่ม **Hide posts** / **Show posts** บนการ์ดเรียก `squareHideMember` → `hideSquareMemberContents` หรือ `unhideSquareMemberContents` `{1: MID สมาชิก}` worker รับเฉพาะสมาชิกที่เพิ่งเปิดการ์ด
+
+**สิทธิ์** หน้าข้อมูล OpenChat ของแอดมินมี **Permissions…** แสดงสิทธิ์ห้าข้อที่หน้าตั้งค่าของ LINE เอง (`SquareManageAuthoritySettingsFragment`) มีให้ พร้อมบทบาทที่หน้านั้นอนุญาต:
+
+| สิทธิ์ | ฟิลด์ SquareAuthority | Attribute | บทบาท |
+| --- | --- | --- | --- |
+| สร้างห้อง | 6 createOpenSquareChat | 5 | แอดมิน, ผู้ช่วยแอดมิน |
+| เปลี่ยนจำนวนสมาชิกสูงสุดของห้อง | 13 updateMaxChatMemberCount | 11 | แอดมิน, ผู้ช่วยแอดมิน |
+| สร้างโพสต์ | 5 createPost | 4 | แอดมิน, ผู้ช่วยแอดมิน, สมาชิก |
+| กล่าวถึงทุกคนด้วย @All | 15 sendAllMention | 13 | แอดมิน, ผู้ช่วยแอดมิน |
+| นำสมาชิกออก | 8 removeSquareMember | 7 | แอดมิน, ผู้ช่วยแอดมิน |
+
+`squarePermissions` อ่านจาก SquareAuthority ที่ worker เก็บไว้พร้อมรายละเอียดของ OpenChat `squareUpdatePermissions` → `line_square_update_permissions()` ส่ง `updateSquareAuthority` `{2: {attribute ที่เปลี่ยน}, 3: SquareAuthority ทั้งหมดพร้อมการเปลี่ยนแปลง}` ซึ่งคง revision (ฟิลด์ 11) ไว้ แล้วเก็บ authority ที่ LINE ส่งกลับมา บทบาทเป็นค่า SquareMemberRole: 1 ADMIN, 2 CO_ADMIN, 10 MEMBER
+
+**การออกจากห้อง** ตอนนี้ส่ง LeaveSquareChatRequest `{2: MID ห้อง, 3: sayGoodbye false, 4: squareChatMemberRevision}` โดยใช้ revision จาก SquareChatMember ฟิลด์ 3 เหมือนแอป เดิมอ่านฟิลด์ 5 (`notificationForMessage`) และส่ง `sayGoodbye` เป็น true

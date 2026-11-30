@@ -16,7 +16,8 @@ enum pane {
 	RENAME,
 	REMOVE,
 	CAPTURE,
-	FORGET
+	FORGET,
+	PICK
 };
 
 enum action {
@@ -49,6 +50,8 @@ static struct {
 	gboolean server_muted;
 	guint pending;
 	char *chat, *name, *note, *last;
+	/* A bot's date/time picker: message, action data and mode. */
+	char *pick_id, *pick_data, *pick_mode;
 	Editor edit;
 	Rect box, rows_box, close, submit, edit_box;
 } panel;
@@ -81,6 +84,9 @@ static void clear_panel(void)
 	g_clear_pointer(&panel.name, g_free);
 	g_clear_pointer(&panel.note, g_free);
 	g_clear_pointer(&panel.last, g_free);
+	g_clear_pointer(&panel.pick_id, g_free);
+	g_clear_pointer(&panel.pick_data, g_free);
+	g_clear_pointer(&panel.pick_mode, g_free);
 	panel.pending = 0;
 	if (panel.edit.value)
 		g_string_free(panel.edit.value, TRUE);
@@ -217,7 +223,8 @@ void ui_lists_reveal(const char *id)
 
 static gboolean editor(void)
 {
-	return panel.pane == CREATE || panel.pane == RENAME;
+	return panel.pane == CREATE || panel.pane == RENAME ||
+	       panel.pane == PICK;
 }
 
 void ui_lists_resume_input(void)
@@ -500,6 +507,12 @@ static void accept(void)
 		}
 		return;
 	}
+	if (panel.pane == PICK) {
+		ui_send_postback(panel.chat, panel.pick_id, panel.pick_data,
+				 g_strstrip(panel.edit.value->str));
+		close_panel();
+		return;
+	}
 	if (panel.pane == REMOVE)
 		chat_folder_set(panel.store, view + 7, NULL, NULL, &e);
 	else if (editor())
@@ -529,6 +542,8 @@ static void back(void)
 {
 	if (panel.pane == CAPTURE)
 		show(PREFS);
+	else if (panel.pane == PICK)
+		close_panel();
 	else if (editor() || panel.pane == REMOVE || panel.pane == FORGET)
 		show(panel.chat ? ORGANIZE : VIEWS);
 	else if (panel.pane == PREFS)
@@ -762,14 +777,20 @@ void ui_lists_draw(void)
 	panel.submit = (Rect){ 0 };
 	ui_scrim();
 	ui_draw_box(panel.box, UI_DIALOG);
-	const char *title = panel.pane == ORGANIZE ? panel.name :
-			    panel.pane == PREFS	   ? _("Preferences") :
-			    panel.pane == CAPTURE  ? _("Keyboard shortcut") :
-			    panel.pane == CREATE   ? _("New folder") :
-			    panel.pane == RENAME   ? _("Rename folder") :
-			    panel.pane == REMOVE   ? _("Delete folder?") :
-			    panel.pane == FORGET   ? _("Delete this chat?") :
-						     _("Chat folders");
+	const char *title =
+		panel.pane == ORGANIZE ? panel.name :
+		panel.pane == PREFS    ? _("Preferences") :
+		panel.pane == CAPTURE  ? _("Keyboard shortcut") :
+		panel.pane == CREATE   ? _("New folder") :
+		panel.pane == RENAME   ? _("Rename folder") :
+		panel.pane == REMOVE   ? _("Delete folder?") :
+		panel.pane == FORGET   ? _("Delete this chat?") :
+		panel.pane == PICK && !g_strcmp0(panel.pick_mode, "time") ?
+				       _("Choose a time") :
+		panel.pane == PICK && !g_strcmp0(panel.pick_mode, "date") ?
+				       _("Choose a date") :
+		panel.pane == PICK ? _("Choose a date and time") :
+				     _("Chat folders");
 	ui_draw_label(title, (Rect){ x + 16, y + 17, w - 105, 34 }, 21, 650,
 		      ink, FALSE);
 	panel.close = (Rect){ x + w - 74, y + 12, 58, 32 };
@@ -781,6 +802,12 @@ void ui_lists_draw(void)
 	if (editor() || panel.pane == REMOVE || panel.pane == FORGET ||
 	    panel.pane == CAPTURE) {
 		const char *label =
+			panel.pane == PICK ?
+				(!g_strcmp0(panel.pick_mode, "time") ?
+					 "HH:MM" :
+				 !g_strcmp0(panel.pick_mode, "date") ?
+					 "YYYY-MM-DD" :
+					 "YYYY-MM-DDTHH:MM") :
 			editor() ?
 				_("Folder name") :
 			panel.pane == REMOVE ?
@@ -803,6 +830,8 @@ void ui_lists_draw(void)
 				(Rect){ x + w - 122, y + h - 55, 106, 38 };
 			ui_draw_button(
 				panel.submit,
+				panel.pane == PICK ?
+					_("Send") :
 				panel.pane == REMOVE ?
 					_("Delete folder") :
 				panel.pane == FORGET ?
@@ -964,4 +993,20 @@ gboolean ui_lists_reply(const char *method, guint tag, Json *result,
 	close_panel();
 	ui_refresh();
 	return TRUE;
+}
+
+/* A bot's date/time picker, typed in the format LINE sends. */
+void ui_lists_pick_datetime(const char *chat, const char *id, const char *data,
+			    const char *mode, const char *initial)
+{
+	if (!chat || !id || !data || !mode)
+		return;
+	clear_panel();
+	panel.chat = g_strdup(chat);
+	panel.pick_id = g_strdup(id);
+	panel.pick_data = g_strdup(data);
+	panel.pick_mode = g_strdup(mode);
+	panel.edit.value = g_string_new(initial ? initial : "");
+	panel.edit.cursor = panel.edit.anchor = panel.edit.value->len;
+	show(PICK);
 }

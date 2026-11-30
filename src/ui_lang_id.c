@@ -1014,6 +1014,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "Berhenti ikuti" },
 	{ "Follow", "Ikuti" },
 	{ "Reply in thread", "Balas di utas" },
+	{ "Show posts", "Tampilkan postingan" },
+	{ "Hide posts", "Sembunyikan postingan" },
+	{ "Create rooms", "Buat room" },
+	{ "Change room member limits", "Ubah batas anggota room" },
+	{ "Create posts", "Buat postingan" },
+	{ "Mention everyone with @All", "Sebut semua orang dengan @All" },
+	{ "Remove members", "Keluarkan anggota" },
+	{ "All members", "Semua anggota" },
+	{ "Admin and co-admins", "Admin dan co-admin" },
+	{ "Admin only", "Hanya admin" },
+	{ "Permissions…", "Izin…" },
+	{ "Permissions", "Izin" },
+	{ "Loading permissions…", "Memuat izin…" },
+	{ "Permissions saved.", "Izin disimpan." },
+	{ "Choose a time", "Pilih waktu" },
+	{ "Choose a date", "Pilih tanggal" },
+	{ "Choose a date and time", "Pilih tanggal dan waktu" },
 };
 
 const struct ui_lang_table ui_lang_id = {

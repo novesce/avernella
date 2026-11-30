@@ -23,7 +23,8 @@ enum oc_page {
 	OC_ROOMS,
 	OC_CONFIRM,
 	OC_REPORT,
-	OC_THREAD
+	OC_THREAD,
+	OC_PERMS
 };
 
 enum oc_confirm_kind {
@@ -54,6 +55,8 @@ static struct {
 	/* The open reply thread: its MID, and root plus replies. */
 	char *thread;
 	Json *thread_data;
+	/* Permissions as LINE has them, and as edited. */
+	Json *perms, *perms_edit;
 	gboolean thread_bottom;
 	char *invite_url, *member_cursor, *search_cursor;
 	QRcode *qr;
@@ -66,7 +69,8 @@ static struct {
 	Editor ed[5]; /* Reusable text fields per page. */
 	/* Cached hit rectangles computed during draw. */
 	Rect dialog, list, tab[4], close_btn, primary, secondary, extra[8];
-	Rect ed_rect[5], sw_rect[2], cycle_rect[2], more[4], reasons[7];
+	Rect ed_rect[5], sw_rect[2], cycle_rect[2], more[6], reasons[7],
+		perm_rect[5];
 } oc;
 
 /* LINE's ReportType values 1 to 7, in the app's order. */
@@ -76,6 +80,35 @@ static const char *const report_reasons[] = {
 	N_("Unrelated content"),   N_("Impersonation"),
 	N_("Scam or fraud")
 };
+
+/* The permissions LINE's settings screen offers, in its order. */
+static const struct {
+	const char *key, *label;
+	gboolean members;
+} permissions[] = {
+	{ "createOpenSquareChat", N_("Create rooms"), FALSE },
+	{ "updateMaxChatMemberCount", N_("Change room member limits"), FALSE },
+	{ "createPost", N_("Create posts"), TRUE },
+	{ "sendAllMention", N_("Mention everyone with @All"), FALSE },
+	{ "removeSquareMember", N_("Remove members"), FALSE },
+};
+
+static const char *permission_label(const char *role)
+{
+	return !g_strcmp0(role, "member")  ? _("All members") :
+	       !g_strcmp0(role, "coadmin") ? _("Admin and co-admins") :
+					     _("Admin only");
+}
+
+/* The next role in the app's order: member, co-admin, admin. */
+static const char *next_role(const char *role, gboolean members)
+{
+	if (!g_strcmp0(role, "member"))
+		return "coadmin";
+	if (!g_strcmp0(role, "coadmin"))
+		return "admin";
+	return members ? "member" : "coadmin";
+}
 
 static gboolean hit(Rect r, int x, int y)
 {
@@ -195,6 +228,8 @@ void ui_openchat_reset(void)
 	g_clear_pointer(&oc.report_member, g_free);
 	g_clear_pointer(&oc.thread, g_free);
 	g_clear_pointer(&oc.thread_data, json_object_put);
+	g_clear_pointer(&oc.perms, json_object_put);
+	g_clear_pointer(&oc.perms_edit, json_object_put);
 }
 
 gboolean ui_openchat_active(void)
@@ -476,6 +511,22 @@ static void submit_primary(void)
 {
 	if (oc.pending)
 		return;
+	if (oc.page == OC_PERMS) {
+		Json *changes = json_object_new_object(),
+		     *p = json_object_new_object();
+
+		json_object_object_foreach(oc.perms_edit, key, val) {
+			if (g_strcmp0(json_object_get_string(val),
+				      ui_string(oc.perms, key, NULL)))
+				json_object_object_add(changes, key,
+						       json_object_get(val));
+		}
+		json_object_object_add(p, "squareMid",
+				       json_object_new_string(oc.square_mid));
+		json_object_object_add(p, "changes", changes);
+		rpc("squareUpdatePermissions", p);
+		return;
+	}
 	if (oc.page == OC_THREAD) {
 		g_autofree char *text =
 			g_strdup(oc.ed[0].value ? oc.ed[0].value->str : "");
@@ -972,6 +1023,14 @@ gboolean ui_openchat_reply(const char *method, guint tag, Json *result,
 	} else if (!strcmp(method, "squareApproveMember") ||
 		   !strcmp(method, "squareRejectMember")) {
 		load_requests();
+	} else if (!strcmp(method, "squarePermissions") ||
+		   !strcmp(method, "squareUpdatePermissions")) {
+		json_object_put(oc.perms);
+		oc.perms = json_object_get(result);
+		g_clear_pointer(&oc.perms_edit, json_object_put);
+		json_object_deep_copy(result, &oc.perms_edit, NULL);
+		if (!strcmp(method, "squareUpdatePermissions"))
+			set_str(&oc.notice, _("Permissions saved."));
 	} else if (!strcmp(method, "squareThreadMid")) {
 		set_str(&oc.thread, ui_string(result, "thread", NULL));
 		load_thread(FALSE);
@@ -1189,7 +1248,8 @@ gboolean ui_openchat_event(SDL_Event *e)
 				 oc.page == OC_REQUESTS ||
 				 oc.page == OC_MY_PROFILE ||
 				 oc.page == OC_INVITE ||
-				 oc.page == OC_SETTINGS || oc.page == OC_ROOMS)
+				 oc.page == OC_SETTINGS ||
+				 oc.page == OC_ROOMS || oc.page == OC_PERMS)
 				enter_page(OC_INFO);
 			else
 				close_openchat();
@@ -1325,7 +1385,8 @@ gboolean ui_openchat_event(SDL_Event *e)
 				 oc.page == OC_REQUESTS ||
 				 oc.page == OC_MY_PROFILE ||
 				 oc.page == OC_INVITE ||
-				 oc.page == OC_SETTINGS || oc.page == OC_ROOMS)
+				 oc.page == OC_SETTINGS ||
+				 oc.page == OC_ROOMS || oc.page == OC_PERMS)
 				enter_page(OC_INFO);
 			else if (oc.page == OC_JOIN && oc.preview) {
 				g_clear_pointer(&oc.preview, json_object_put);
@@ -1375,6 +1436,18 @@ gboolean ui_openchat_event(SDL_Event *e)
 			else if (hit(oc.more[3], x, y))
 				start_confirm(CONF_DELETE_SQUARE, OC_INFO, NULL,
 					      ui_string(oc.detail, "name", ""));
+			else if (hit(oc.more[4], x, y)) {
+				Json *p = json_object_new_object();
+
+				json_object_object_add(
+					p, "squareMid",
+					json_object_new_string(oc.square_mid));
+				g_clear_pointer(&oc.perms, json_object_put);
+				g_clear_pointer(&oc.perms_edit,
+						json_object_put);
+				enter_page(OC_PERMS);
+				rpc("squarePermissions", p);
+			}
 			return TRUE;
 		}
 		if (oc.page == OC_MY_PROFILE && hit(oc.extra[0], x, y)) {
@@ -1433,6 +1506,25 @@ gboolean ui_openchat_event(SDL_Event *e)
 				g_ptr_array_index(oc.hub_rows, oc.cursor);
 
 			load_info(it->square_mid, it->chat_mid);
+			return TRUE;
+		}
+		if (oc.page == OC_PERMS) {
+			for (guint i = 0; oc.perms_edit && !oc.pending &&
+					  i < G_N_ELEMENTS(permissions);
+			     i++)
+				if (hit(oc.perm_rect[i], x, y)) {
+					const char *role = next_role(
+						ui_string(oc.perms_edit,
+							  permissions[i].key,
+							  "admin"),
+						permissions[i].members);
+
+					json_object_object_add(
+						oc.perms_edit,
+						permissions[i].key,
+						json_object_new_string(role));
+					ui.dirty = TRUE;
+				}
 			return TRUE;
 		}
 		if (oc.page == OC_THREAD) {
@@ -1614,6 +1706,7 @@ void ui_openchat_draw(void)
 			    oc.page == OC_CONFIRM  ? _("Confirm action") :
 			    oc.page == OC_REPORT   ? _("Report") :
 			    oc.page == OC_THREAD   ? _("Thread") :
+			    oc.page == OC_PERMS	   ? _("Permissions") :
 						     _("OpenChat");
 
 	ui_draw_label(title, (Rect){ x + 20, y + 16, w - 72, 32 }, 20, 700,
@@ -2057,6 +2150,10 @@ void ui_openchat_draw(void)
 				oc.more[3] = (Rect){ cx + bw + 12, cy, bw, 38 };
 				ui_draw_button(oc.more[3],
 					       _("Delete OpenChat…"), FALSE);
+				cy += 48;
+				oc.more[4] = (Rect){ cx, cy, bw, 38 };
+				ui_draw_button(oc.more[4], _("Permissions…"),
+					       FALSE);
 			}
 		}
 		oc.secondary = (Rect){ cx, bottom, 110, 36 };
@@ -2316,6 +2413,33 @@ void ui_openchat_draw(void)
 		if (oc.cursor >= 0 && (size_t)oc.cursor < n) {
 			oc.extra[0] = (Rect){ x + w - 150, bottom, 130, 36 };
 			ui_draw_button(oc.extra[0], _("Join room"), TRUE);
+		}
+	} else if (oc.page == OC_PERMS) {
+		if (!oc.perms_edit && oc.pending)
+			ui_draw_label(_("Loading permissions…"),
+				      (Rect){ cx, cy, cw, 24 }, 15, 500,
+				      UI_MUTED, FALSE);
+		for (guint i = 0;
+		     oc.perms_edit && i < G_N_ELEMENTS(permissions);
+		     i++, cy += 48) {
+			ui_draw_label(_(permissions[i].label),
+				      (Rect){ cx, cy + 8, cw - 230, 22 }, 15,
+				      500, UI_HEADING, FALSE);
+			oc.perm_rect[i] = (Rect){ cx + cw - 220, cy, 220, 36 };
+			ui_draw_button(oc.perm_rect[i],
+				       permission_label(ui_string(
+					       oc.perms_edit,
+					       permissions[i].key, "admin")),
+				       FALSE);
+		}
+		oc.secondary = (Rect){ cx, bottom, 110, 36 };
+		ui_draw_button(oc.secondary, _("Back"), FALSE);
+		if (oc.perms_edit &&
+		    !json_object_equal(oc.perms, oc.perms_edit)) {
+			oc.primary = (Rect){ x + w - 150, bottom, 130, 36 };
+			ui_draw_button(oc.primary,
+				       oc.pending ? _("Working…") : _("Save"),
+				       TRUE);
 		}
 	} else if (oc.page == OC_THREAD) {
 		Json *root = ui_field(oc.thread_data, "root");

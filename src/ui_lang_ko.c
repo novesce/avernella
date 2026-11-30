@@ -1016,6 +1016,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "팔로우 취소" },
 	{ "Follow", "팔로우" },
 	{ "Reply in thread", "스레드에서 답글" },
+	{ "Show posts", "게시물 보기" },
+	{ "Hide posts", "게시물 숨기기" },
+	{ "Create rooms", "채팅방 만들기" },
+	{ "Change room member limits", "채팅방 인원 제한 변경" },
+	{ "Create posts", "게시물 작성" },
+	{ "Mention everyone with @All", "@All로 모두 멘션" },
+	{ "Remove members", "멤버 내보내기" },
+	{ "All members", "모든 멤버" },
+	{ "Admin and co-admins", "방장과 공동방장" },
+	{ "Admin only", "방장만" },
+	{ "Permissions…", "권한…" },
+	{ "Permissions", "권한" },
+	{ "Loading permissions…", "권한 불러오는 중…" },
+	{ "Permissions saved.", "권한을 저장했습니다." },
+	{ "Choose a time", "시간 선택" },
+	{ "Choose a date", "날짜 선택" },
+	{ "Choose a date and time", "날짜와 시간 선택" },
 };
 
 const struct ui_lang_table ui_lang_ko = {

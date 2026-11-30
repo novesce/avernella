@@ -70,6 +70,8 @@ struct line_worker {
 	J *free_stickers;
 	/* OpenChat threads seen, thread MID to room MID, and their cursors. */
 	J *square_threads, *thread_tokens;
+	/* OpenChat member cards opened, by member MID. */
+	J *square_cards;
 	int dir, timer, renewal_timer, credentials_fd;
 	gboolean ready, latest_history, foreground;
 	gboolean offline, verify_on_reconnect, online_chats, archived_page;
@@ -252,6 +254,7 @@ static void clear_view(struct line_worker *w)
 	g_clear_pointer(&w->free_stickers, json_object_put);
 	g_clear_pointer(&w->square_threads, json_object_put);
 	g_clear_pointer(&w->thread_tokens, json_object_put);
+	g_clear_pointer(&w->square_cards, json_object_put);
 	g_clear_pointer(&w->requests, json_object_put);
 	g_clear_pointer(&w->opened_chats, json_object_put);
 	g_clear_pointer(&w->invited_groups, json_object_put);
@@ -2587,8 +2590,17 @@ static J *profile_card(struct line_worker *w, const char *id, GError **error)
 					       json_object_new_boolean(TRUE));
 		return row;
 	}
-	if (line_square_id(id, 'p'))
-		return line_square_member_card(s, id, error);
+	if (line_square_id(id, 'p')) {
+		J *row = line_square_member_card(s, id, error);
+
+		/* Only a member whose card was opened can be hidden. */
+		if (row) {
+			ensure(&w->square_cards);
+			json_object_object_add(w->square_cards, id,
+					       json_object_get(row));
+		}
+		return row;
+	}
 	J *row = line_friend_card(s, id, error);
 
 	if (row)
@@ -3193,6 +3205,30 @@ static J *square_dispatch(struct line_worker *w, const char *method, J *params,
 		return line_square_report(s, smid, chat, id, member,
 					  json_object_get_int(reason), error);
 	}
+	if (!strcmp(method, "squarePermissions")) {
+		J *authority = field(w->square_authorities, smid);
+
+		if (!known_square || !authority)
+			return problem(error,
+				       "Open this OpenChat's info again.");
+		return line_square_permissions(authority);
+	}
+	if (!strcmp(method, "squareUpdatePermissions")) {
+		J *authority = field(w->square_authorities, smid);
+		J *updated = NULL;
+
+		if (!known_square || !authority)
+			return problem(error,
+				       "Open this OpenChat's info again.");
+		J *res = line_square_update_permissions(
+			s, smid, authority, field(params, "changes"), &updated,
+			error);
+
+		if (updated)
+			json_object_object_add(w->square_authorities, smid,
+					       updated);
+		return res;
+	}
 	if (!strcmp(method, "squareThreadMid")) {
 		const char *id = strfield(params, "id");
 
@@ -3387,6 +3423,22 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 	}
 	if (!strcmp(method, "profileCard"))
 		return profile_card(w, strfield(params, "id"), error);
+	if (!strcmp(method, "squareHideMember")) {
+		const char *id = strfield(params, "id");
+		J *card = id ? field(w->square_cards, id) : NULL;
+		J *hide = field(params, "hide");
+
+		if (!card || !json_object_is_type(hide, json_type_boolean))
+			return problem(error,
+				       "Open this member's profile again.");
+		g_autoptr(J) ack = line_square_hide_member(
+			s, id, json_object_get_boolean(hide), error);
+		if (!ack)
+			return NULL;
+		json_object_object_add(card, "contentsHidden",
+				       json_object_get(hide));
+		return json_object_get(card);
+	}
 	if (!strcmp(method, "openProfileChat") ||
 	    !strcmp(method, "addProfileFriend") ||
 	    !strcmp(method, "setProfileBlocked"))
@@ -3843,7 +3895,8 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 				error,
 				"Reconnect to LINE to complete this action.");
 		return line_send_postback(s, chat, id, msg,
-					  strfield(params, "data"), error);
+					  strfield(params, "data"),
+					  strfield(params, "value"), error);
 	}
 	if (!strcmp(method, "announcements"))
 		return announcement_list(w, chat, error);

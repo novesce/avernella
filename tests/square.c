@@ -1307,6 +1307,65 @@ static void test_square_threads(void)
 	script = NULL;
 }
 
+/* Leaving a room, hiding a member's posts and permissions, as 26.19 does. */
+static void test_square_admin(void)
+{
+	static const struct rpc_step steps[] = {
+		{ "getSquareChat", "{\"1\":{\"1\":\"" SUB_MID "\"}}",
+		  "{\"0:obj\":{\"2:obj\":{\"1:str\":\"" ME_MEM
+		  "\",\"3:i64\":7,\"5:bool\":true}}}" },
+		/* LeaveSquareChatRequest {2, 3 sayGoodbye false, 4 revision} */
+		{ "leaveSquareChat",
+		  "{\"1\":{\"2\":\"" SUB_MID "\",\"3\":false,\"4\":7}}",
+		  "{\"0:obj\":{}}" },
+		{ "hideSquareMemberContents",
+		  "{\"1\":{\"1\":\"" PEER_MEM "\"}}", "{\"0:obj\":{}}" },
+		{ "unhideSquareMemberContents",
+		  "{\"1\":{\"1\":\"" PEER_MEM "\"}}", "{\"0:obj\":{}}" },
+		/*
+		 * UpdateSquareAuthorityRequest {2: {CREATE_POST 4,
+		 * SEND_ALL_MENTION 13}, 3: the whole authority}
+		 */
+		{ "updateSquareAuthority",
+		  "{\"1\":{\"2\":[4,13],\"3\":{\"1\":\"" SQ_MID
+		  "\",\"5\":10,\"6\":2,\"11\":3,\"15\":2}}}",
+		  "{\"0:obj\":{\"2:obj\":{\"1:str\":\"" SQ_MID
+		  "\",\"5:i32\":10,\"6:i32\":2,\"11:i64\":4,"
+		  "\"15:i32\":2}}}" },
+	};
+	g_autoptr(GError) error = NULL;
+	g_autoptr(J) authority = json_tokener_parse(
+		"{\"1\":\"" SQ_MID "\",\"5\":1,\"6\":2,\"11\":3,\"15\":1}");
+	g_autoptr(J) changes = json_tokener_parse(
+		"{\"createPost\":\"member\",\"sendAllMention\":\"coadmin\"}");
+	g_autoptr(J) bad =
+		json_tokener_parse("{\"sendAllMention\":\"member\"}");
+	J *updated = NULL;
+	Line s = { .service_code = -1 };
+
+	use_script(steps, G_N_ELEMENTS(steps));
+	g_autoptr(J) left = line_square_leave_chat(&s, SUB_MID, 0, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) hid = line_square_hide_member(&s, PEER_MEM, TRUE, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) shown =
+		line_square_hide_member(&s, PEER_MEM, FALSE, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) perms = line_square_update_permissions(
+		&s, SQ_MID, authority, changes, &updated, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(strfield(perms, "createPost"), ==, "member");
+	g_assert_cmpstr(strfield(perms, "sendAllMention"), ==, "coadmin");
+	g_assert_cmpint(json_object_get_int(field(updated, "11")), ==, 4);
+	json_object_put(updated);
+	/* Members may not mention everyone: refused before any request. */
+	g_assert_null(line_square_update_permissions(&s, SQ_MID, authority, bad,
+						     NULL, &error));
+	g_clear_error(&error);
+	g_assert_cmpuint(script_calls, ==, script_steps);
+	script = NULL;
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -1321,5 +1380,6 @@ int main(int argc, char **argv)
 	g_test_add_func("/square/peer-reads", test_peer_reads);
 	g_test_add_func("/square/actions", test_square_actions);
 	g_test_add_func("/square/threads", test_square_threads);
+	g_test_add_func("/square/admin", test_square_admin);
 	return g_test_run();
 }

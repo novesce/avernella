@@ -1007,6 +1007,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "Takibi bırak" },
 	{ "Follow", "Takip et" },
 	{ "Reply in thread", "Konuda yanıtla" },
+	{ "Show posts", "Gönderileri göster" },
+	{ "Hide posts", "Gönderileri gizle" },
+	{ "Create rooms", "Oda oluşturma" },
+	{ "Change room member limits", "Oda üye sınırını değiştirme" },
+	{ "Create posts", "Gönderi oluşturma" },
+	{ "Mention everyone with @All", "@All ile herkesi anma" },
+	{ "Remove members", "Üyeleri çıkarma" },
+	{ "All members", "Tüm üyeler" },
+	{ "Admin and co-admins", "Yönetici ve yardımcı yöneticiler" },
+	{ "Admin only", "Yalnızca yönetici" },
+	{ "Permissions…", "İzinler…" },
+	{ "Permissions", "İzinler" },
+	{ "Loading permissions…", "İzinler yükleniyor…" },
+	{ "Permissions saved.", "İzinler kaydedildi." },
+	{ "Choose a time", "Saat seçin" },
+	{ "Choose a date", "Tarih seçin" },
+	{ "Choose a date and time", "Tarih ve saat seçin" },
 };
 
 const struct ui_lang_table ui_lang_tr = {

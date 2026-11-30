@@ -1229,20 +1229,78 @@ static guint submit(struct ui_request *saved, const char *name, Json *args)
 
 static guint postback_pending;
 
-/* One press, one postback: further presses wait for LINE's answer. */
-static void send_postback(Json *message, const char *data)
+/*
+ * One press, one postback: further presses wait for LINE's answer. A value
+ * is a date/time picker's choice.
+ */
+void ui_send_postback(const char *chat, const char *id, const char *data,
+		      const char *value)
 {
-	const char *id = ui_string(message, "id", NULL);
-
-	if (!message || !id || !ui.selected || postback_pending)
+	if (!chat || !id || !data || postback_pending)
 		return;
 	Json *p = json_object_new_object();
 
-	json_object_object_add(p, "chat", json_object_new_string(ui.selected));
+	json_object_object_add(p, "chat", json_object_new_string(chat));
 	json_object_object_add(p, "id", json_object_new_string(id));
 	json_object_object_add(p, "data", json_object_new_string(data));
+	if (value)
+		json_object_object_add(p, "value",
+				       json_object_new_string(value));
 	postback_pending = 0x10000000u + (g_random_int() & 0x0fffffffu);
-	ui_rpc("postback", p, postback_pending);
+	if (!ui_rpc("postback", p, postback_pending))
+		postback_pending = 0;
+}
+
+/* The date/time picker action with this data in a Flex card. */
+static Json *picker_action(Json *node, const char *data, int depth)
+{
+	if (depth > 24 || !node)
+		return NULL;
+	if (json_object_is_type(node, json_type_array)) {
+		for (size_t i = 0; i < json_object_array_length(node); i++) {
+			Json *hit = picker_action(
+				json_object_array_get_idx(node, i), data,
+				depth + 1);
+
+			if (hit)
+				return hit;
+		}
+		return NULL;
+	}
+	if (!json_object_is_type(node, json_type_object))
+		return NULL;
+	if (!g_strcmp0(ui_string(node, "type", NULL), "datetimepicker") &&
+	    !g_strcmp0(ui_string(node, "data", NULL), data))
+		return node;
+	json_object_object_foreach(node, key, value) {
+		(void)key;
+		Json *hit = picker_action(value, data, depth + 1);
+
+		if (hit)
+			return hit;
+	}
+	return NULL;
+}
+
+/* Opens the picker with the action's initial value, or now. */
+static void pick_datetime(Json *message, const char *data)
+{
+	Json *action = picker_action(ui_field(message, "flex"), data, 0);
+	const char *mode = ui_string(action, "mode", NULL);
+	const char *id = ui_string(message, "id", NULL);
+	const char *initial = ui_string(action, "initial", NULL);
+	const char *format = !g_strcmp0(mode, "date")	  ? "%Y-%m-%d" :
+			     !g_strcmp0(mode, "time")	  ? "%H:%M" :
+			     !g_strcmp0(mode, "datetime") ? "%Y-%m-%dT%H:%M" :
+							    NULL;
+
+	if (!action || !id || !format || !ui.selected)
+		return;
+	g_autoptr(GDateTime) now = g_date_time_new_now_local();
+	g_autofree char *fallback = g_date_time_format(now, format);
+
+	ui_lists_pick_datetime(ui.selected, id, data, mode,
+			       initial ? initial : fallback);
 }
 
 static gboolean postback_reply(const char *method, guint tag, Json *result,
@@ -3451,7 +3509,13 @@ static void click(int x, int y)
 		const char *uri = ui_flex_link_at(x, y);
 
 		if (uri && g_str_has_prefix(uri, "postback:")) {
-			send_postback(ui_row_at(x, y), uri + 9);
+			ui_send_postback(ui.selected,
+					 ui_string(ui_row_at(x, y), "id", NULL),
+					 uri + 9, NULL);
+			return;
+		}
+		if (uri && g_str_has_prefix(uri, "datetime:")) {
+			pick_datetime(ui_row_at(x, y), uri + 9);
 			return;
 		}
 		if (uri && (line_flex_link_allowed(uri) ||

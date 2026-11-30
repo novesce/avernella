@@ -167,3 +167,8 @@ J *line_square_thread_send(Line *s, const char *chat, const char *thread,
 J *line_square_thread_follow(Line *s, const char *chat, const char *thread,
 			     gboolean follow, GError **error);
 J *line_square_threads_read(Line *s, const char *chat, GError **error);
+J *line_square_hide_member(Line *s, const char *member_mid, gboolean hide,
+			   GError **error);
+J *line_square_permissions(J *authority);
+J *line_square_update_permissions(Line *s, const char *square, J *authority,
+				  J *changes, J **updated, GError **error);

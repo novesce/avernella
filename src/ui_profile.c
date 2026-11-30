@@ -91,7 +91,8 @@ enum action {
 	A_ADD_BACK,
 	A_PERSON,
 	A_ACCT_SETTING,
-	A_BIRTHDAY_PUBLIC
+	A_BIRTHDAY_PUBLIC,
+	A_HIDE_POSTS
 };
 
 struct control {
@@ -569,8 +570,15 @@ static int draw_card(Json *row, int x, int y, int w, gboolean actions)
 	} else if (flag(row, "squareMember") ||
 		   (ui_string(row, "id", "")[0] == 'p' &&
 		    strlen(ui_string(row, "id", "")) == 33)) {
-		/* OpenChat members use per-room identities (no direct DM/add). */
-		h -= 44;
+		/*
+		 * OpenChat members use per-room identities (no direct DM or
+		 * add); you can hide their posts from yourself.
+		 */
+		button((Rect){ bx, by, bw, 32 },
+		       busy			   ? busy :
+		       flag(row, "contentsHidden") ? _("Show posts") :
+						     _("Hide posts"),
+		       CHIP, INK, A_HIDE_POSTS, 0);
 	} else if (flag(row, "loading")) {
 		button((Rect){ bx, by, bw, 32 }, "Message", ACCENT,
 		       UI_ON_ACCENT, A_MESSAGE, 0);
@@ -641,6 +649,11 @@ static void card_action(enum action action)
 		if (p.chat)
 			json_object_object_add(params, "chat",
 					       json_object_new_string(p.chat));
+	} else if (action == A_HIDE_POSTS) {
+		method = "squareHideMember";
+		json_object_object_add(params, "hide",
+				       json_object_new_boolean(!flag(
+					       p.card, "contentsHidden")));
 	} else if (action == A_BLOCK || action == A_UNBLOCK) {
 		method = "setProfileBlocked";
 		json_object_object_add(params, "blocked",
@@ -1976,6 +1989,7 @@ static void activate(struct control c, int x)
 	case A_ADD:
 	case A_BLOCK:
 	case A_UNBLOCK:
+	case A_HIDE_POSTS:
 	case A_EDIT_PROFILE:
 		card_action(c.action);
 		break;

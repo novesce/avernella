@@ -339,6 +339,9 @@ void ui_unread_clear(void);
 
 /* Consumes params. FALSE when there is no worker to send it to. */
 gboolean ui_rpc(const char *method, Json *params, guint tag);
+/* A bot button press; value is a date/time picker's choice or NULL. */
+void ui_send_postback(const char *chat, const char *id, const char *data,
+		      const char *value);
 void ui_sign_out(void);
 const char *ui_build_commit(void);
 /* The file picker in avatar mode; the choice goes to ui_profile. */

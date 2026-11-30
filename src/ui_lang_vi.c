@@ -1009,6 +1009,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "Bỏ theo dõi" },
 	{ "Follow", "Theo dõi" },
 	{ "Reply in thread", "Trả lời trong chủ đề" },
+	{ "Show posts", "Hiện bài đăng" },
+	{ "Hide posts", "Ẩn bài đăng" },
+	{ "Create rooms", "Tạo phòng" },
+	{ "Change room member limits", "Đổi giới hạn thành viên phòng" },
+	{ "Create posts", "Tạo bài đăng" },
+	{ "Mention everyone with @All", "Nhắc mọi người bằng @All" },
+	{ "Remove members", "Xóa thành viên" },
+	{ "All members", "Tất cả thành viên" },
+	{ "Admin and co-admins", "Quản trị viên và đồng quản trị" },
+	{ "Admin only", "Chỉ quản trị viên" },
+	{ "Permissions…", "Quyền…" },
+	{ "Permissions", "Quyền" },
+	{ "Loading permissions…", "Đang tải quyền…" },
+	{ "Permissions saved.", "Đã lưu quyền." },
+	{ "Choose a time", "Chọn giờ" },
+	{ "Choose a date", "Chọn ngày" },
+	{ "Choose a date and time", "Chọn ngày và giờ" },
 };
 
 const struct ui_lang_table ui_lang_vi = {

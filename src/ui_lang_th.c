@@ -971,6 +971,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "เลิกติดตาม" },
 	{ "Follow", "ติดตาม" },
 	{ "Reply in thread", "ตอบในเธรด" },
+	{ "Show posts", "แสดงโพสต์" },
+	{ "Hide posts", "ซ่อนโพสต์" },
+	{ "Create rooms", "สร้างห้อง" },
+	{ "Change room member limits", "เปลี่ยนจำนวนสมาชิกสูงสุดของห้อง" },
+	{ "Create posts", "สร้างโพสต์" },
+	{ "Mention everyone with @All", "กล่าวถึงทุกคนด้วย @All" },
+	{ "Remove members", "นำสมาชิกออก" },
+	{ "All members", "สมาชิกทุกคน" },
+	{ "Admin and co-admins", "แอดมินและผู้ช่วยแอดมิน" },
+	{ "Admin only", "แอดมินเท่านั้น" },
+	{ "Permissions…", "สิทธิ์…" },
+	{ "Permissions", "สิทธิ์" },
+	{ "Loading permissions…", "กำลังโหลดสิทธิ์…" },
+	{ "Permissions saved.", "บันทึกสิทธิ์แล้ว" },
+	{ "Choose a time", "เลือกเวลา" },
+	{ "Choose a date", "เลือกวันที่" },
+	{ "Choose a date and time", "เลือกวันที่และเวลา" },
 };
 
 const struct ui_lang_table ui_lang_th = {

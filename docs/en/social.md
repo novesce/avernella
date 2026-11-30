@@ -181,3 +181,21 @@ A message's SquareMessage carries `threadInfo` (field 6: `1 chatThreadMid`, `2 t
 `squareThread` → `line_square_thread()` reads the thread as the app's `SquareRemoteDataSourceImpl` does: `getSquareThread` `{1: threadMid, 2: includeRootMessage true}` for the thread (state 1 ALIVE, 2 DELETED; `readOnlyAt`), your thread membership (1 JOINED = following) and the root message, then the replies with the room's own `fetchSquareChatEvents` request plus `9: threadMid`. Older pages use a continuation token the worker keeps per thread. Opening a thread also sends `markThreadsAsRead` `{1: room MID}`. `squareThreadSend` sends a text reply with `sendSquareThreadMessage` `{1: reqSeq, 2: room MID, 3: threadMid, 4: SquareMessage {1: Message, 3: fromType SQUARE (3)}}`, with a fresh `reserve_sequence()`. `squareThreadFollow` calls `joinSquareThread` or `leaveSquareThread` `{1: room MID, 2: threadMid}`. The worker accepts only threads it saw for that room.
 
 The thread page shows the root message, the replies (oldest at the top, newest visible), **Older replies**, a reply field and **Follow** / **Unfollow**. A deleted thread, or one past `readOnlyAt`, takes no replies. Replies are text only, and the page does not update by itself: reopen it to see new replies.
+
+### OpenChat member posts and permissions
+
+**Hide posts.** An OpenChat member's profile card (`line_square_member_card()`, `getSquareMember`) now reports `contentsHidden` from GetSquareMemberResponse field 4 (ContentsAttribute 1 NONE, 2 CONTENTS_HIDDEN). The card's **Hide posts** / **Show posts** button calls `squareHideMember` → `hideSquareMemberContents` or `unhideSquareMemberContents` `{1: member MID}`. The worker accepts only a member whose card it just opened.
+
+**Permissions.** The OpenChat admin's info page has **Permissions…**. It offers the five permissions LINE's own settings screen offers (`SquareManageAuthoritySettingsFragment`), each with the roles that screen allows:
+
+| Permission | SquareAuthority field | Attribute | Roles |
+| --- | --- | --- | --- |
+| Create rooms | 6 createOpenSquareChat | 5 | admin, co-admins |
+| Change room member limits | 13 updateMaxChatMemberCount | 11 | admin, co-admins |
+| Create posts | 5 createPost | 4 | admin, co-admins, members |
+| Mention everyone with @All | 15 sendAllMention | 13 | admin, co-admins |
+| Remove members | 8 removeSquareMember | 7 | admin, co-admins |
+
+`squarePermissions` reads them from the SquareAuthority the worker cached with the OpenChat's details. `squareUpdatePermissions` → `line_square_update_permissions()` sends `updateSquareAuthority` `{2: {changed attributes}, 3: the whole SquareAuthority with the changes}`, which keeps the revision (field 11), and caches the authority LINE returns. Roles are SquareMemberRole values: 1 ADMIN, 2 CO_ADMIN, 10 MEMBER.
+
+**Leaving a room** now sends LeaveSquareChatRequest `{2: room MID, 3: sayGoodbye false, 4: squareChatMemberRevision}` with the revision from SquareChatMember field 3, as the app does. It used to read field 5 (`notificationForMessage`) and send `sayGoodbye` true.

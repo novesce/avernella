@@ -171,6 +171,11 @@ static char *action_uri(Json *node)
 		return data && *data && strlen(data) <= 300 ?
 			       g_strconcat("postback:", data, NULL) :
 			       NULL;
+	/* A date/time picker button asks for a value first. */
+	if (is(string(action, "type"), "datetimepicker"))
+		return data && *data && strlen(data) <= 300 ?
+			       g_strconcat("datetime:", data, NULL) :
+			       NULL;
 	return is(string(action, "type"), "uri") ?
 		       link_url(string(action, "uri")) :
 		       NULL;

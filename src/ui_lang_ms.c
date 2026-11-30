@@ -1027,6 +1027,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "Nyahikut" },
 	{ "Follow", "Ikut" },
 	{ "Reply in thread", "Balas dalam bebenang" },
+	{ "Show posts", "Tunjukkan siaran" },
+	{ "Hide posts", "Sembunyikan siaran" },
+	{ "Create rooms", "Cipta bilik" },
+	{ "Change room member limits", "Tukar had ahli bilik" },
+	{ "Create posts", "Cipta siaran" },
+	{ "Mention everyone with @All", "Sebut semua orang dengan @All" },
+	{ "Remove members", "Keluarkan ahli" },
+	{ "All members", "Semua ahli" },
+	{ "Admin and co-admins", "Pentadbir dan pembantu pentadbir" },
+	{ "Admin only", "Pentadbir sahaja" },
+	{ "Permissions…", "Kebenaran…" },
+	{ "Permissions", "Kebenaran" },
+	{ "Loading permissions…", "Memuatkan kebenaran…" },
+	{ "Permissions saved.", "Kebenaran disimpan." },
+	{ "Choose a time", "Pilih masa" },
+	{ "Choose a date", "Pilih tarikh" },
+	{ "Choose a date and time", "Pilih tarikh dan masa" },
 };
 
 const struct ui_lang_table ui_lang_ms = {

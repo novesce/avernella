@@ -1032,6 +1032,23 @@ static const char *const strings[][2] = {
 	{ "Unfollow", "Nicht mehr folgen" },
 	{ "Follow", "Folgen" },
 	{ "Reply in thread", "Im Thread antworten" },
+	{ "Show posts", "Beiträge zeigen" },
+	{ "Hide posts", "Beiträge ausblenden" },
+	{ "Create rooms", "Räume erstellen" },
+	{ "Change room member limits", "Mitgliederlimit von Räumen ändern" },
+	{ "Create posts", "Beiträge erstellen" },
+	{ "Mention everyone with @All", "Alle mit @All erwähnen" },
+	{ "Remove members", "Mitglieder entfernen" },
+	{ "All members", "Alle Mitglieder" },
+	{ "Admin and co-admins", "Admin und Co-Admins" },
+	{ "Admin only", "Nur Admin" },
+	{ "Permissions…", "Berechtigungen…" },
+	{ "Permissions", "Berechtigungen" },
+	{ "Loading permissions…", "Berechtigungen werden geladen…" },
+	{ "Permissions saved.", "Berechtigungen gespeichert." },
+	{ "Choose a time", "Uhrzeit wählen" },
+	{ "Choose a date", "Datum wählen" },
+	{ "Choose a date and time", "Datum und Uhrzeit wählen" },
 };
 
 const struct ui_lang_table ui_lang_de = {

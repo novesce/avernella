@@ -76,7 +76,7 @@ J *line_chat_mute(Line *s, const char *chat, gboolean mute, gint32 seq,
 J *line_chat_hide(Line *s, const char *chat, const char *last, gint32 seq,
 		  GError **error);
 J *line_send_postback(Line *s, const char *chat, const char *id, J *message,
-		      const char *data, GError **error);
+		      const char *data, const char *value, GError **error);
 J *line_chat_remove(Line *s, const char *chat, const char *last, gint32 seq,
 		    GError **error);
 gboolean line_unsend_operation(J *op, const char **chat, const char **id);

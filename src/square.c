@@ -1282,7 +1282,140 @@ J *line_square_member_card(Line *s, const char *member_mid, GError **error)
 		role == 2 ? "OpenChat Co-Admin" :
 			    "OpenChat Member");
 	put_bool(row, "squareMember", TRUE);
+	/* ContentsAttribute: 1 NONE, 2 CONTENTS_HIDDEN (hidden from you). */
+	put_bool(row, "contentsHidden",
+		 json_object_get_int(field(reply, "4")) == 2);
 	return row;
+}
+
+/*
+ * Hide or show one member's posts for you, as the app does:
+ * hideSquareMemberContents / unhideSquareMemberContents {1: memberMid}.
+ */
+J *line_square_hide_member(Line *s, const char *member_mid, gboolean hide,
+			   GError **error)
+{
+	if (!line_square_id(member_mid, 'p'))
+		return problem(error, "Choose an OpenChat member.");
+	g_autoptr(J) req = obj();
+
+	put_str(req, "1:str", member_mid);
+	return square_rpc(s,
+			  hide ? "hideSquareMemberContents" :
+				 "unhideSquareMemberContents",
+			  req, error);
+}
+
+/*
+ * The permissions LINE's own settings screen offers
+ * (SquareManageAuthoritySettingsFragment): the SquareAuthority field, its
+ * SquareAuthorityAttribute, and whether members may hold it.
+ */
+static const struct {
+	const char *name;
+	int field, attribute;
+	gboolean members;
+} square_permissions[] = {
+	{ "createOpenSquareChat", 6, 5, FALSE },
+	{ "updateMaxChatMemberCount", 13, 11, FALSE },
+	{ "createPost", 5, 4, TRUE },
+	{ "sendAllMention", 15, 13, FALSE },
+	{ "removeSquareMember", 8, 7, FALSE },
+};
+
+static const char *role_label(int role)
+{
+	return role == SQ_ROLE_ADMIN	? "admin" :
+	       role == SQ_ROLE_CO_ADMIN ? "coadmin" :
+	       role == SQ_ROLE_MEMBER	? "member" :
+					  NULL;
+}
+
+/* The five permissions from a decoded SquareAuthority, by role name. */
+J *line_square_permissions(J *authority)
+{
+	J *out = obj();
+
+	for (guint i = 0; i < G_N_ELEMENTS(square_permissions); i++) {
+		char key[4];
+
+		g_snprintf(key, sizeof(key), "%d", square_permissions[i].field);
+		const char *role =
+			role_label(json_object_get_int(field(authority, key)));
+
+		if (role)
+			put_str(out, square_permissions[i].name, role);
+	}
+	return out;
+}
+
+/*
+ * updateSquareAuthority {2: updateAttributes, 3: SquareAuthority}: the
+ * whole authority as last read, with the chosen permissions changed.
+ * SquareAuthority: 1 squareMid, 2-10 and 12-15 roles, 11 revision.
+ */
+J *line_square_update_permissions(Line *s, const char *square, J *authority,
+				  J *changes, J **updated, GError **error)
+{
+	if (!line_square_id(square, 's') ||
+	    g_strcmp0(nonempty(authority, "1"), square) ||
+	    !json_object_is_type(changes, json_type_object))
+		return problem(error, "Open this OpenChat's info again.");
+	g_autoptr(J) req = obj();
+	J *attrs = array(), *typed = obj();
+
+	put(req, "2:set:i32", attrs);
+	put(req, "3:obj", typed);
+	put_str(typed, "1:str", square);
+	for (int f = 2; f <= 15; f++) {
+		char key[4], name[12];
+
+		g_snprintf(key, sizeof(key), "%d", f);
+		J *v = field(authority, key);
+
+		if (!json_object_is_type(v, json_type_int))
+			continue;
+		g_snprintf(name, sizeof(name), f == 11 ? "%d:i64" : "%d:i32",
+			   f);
+		put_num(typed, name, json_object_get_int64(v));
+	}
+	json_object_object_foreach(changes, k, v) {
+		guint i = 0;
+
+		while (i < G_N_ELEMENTS(square_permissions) &&
+		       strcmp(k, square_permissions[i].name))
+			i++;
+		const char *want = json_object_get_string(v);
+		int role = !g_strcmp0(want, "admin")   ? SQ_ROLE_ADMIN :
+			   !g_strcmp0(want, "coadmin") ? SQ_ROLE_CO_ADMIN :
+			   !g_strcmp0(want, "member")  ? SQ_ROLE_MEMBER :
+							 0;
+
+		if (i == G_N_ELEMENTS(square_permissions) || !role ||
+		    (role == SQ_ROLE_MEMBER && !square_permissions[i].members))
+			return problem(error,
+				       "Choose a permission LINE offers.");
+		char name[12];
+
+		g_snprintf(name, sizeof(name), "%d:i32",
+			   square_permissions[i].field);
+		put_num(typed, name, role);
+		json_object_array_add(
+			attrs,
+			json_object_new_int(square_permissions[i].attribute));
+	}
+	if (!length(attrs))
+		return problem(error, "No permission changes to save.");
+	g_autoptr(J) reply = square_rpc(s, "updateSquareAuthority", req, error);
+	if (!reply)
+		return NULL;
+	J *fresh = field(reply, "2");
+
+	if (!fresh || g_strcmp0(nonempty(fresh, "1"), square))
+		return problem(error, "LINE returned unreadable permissions.");
+	if (updated)
+		*updated = json_object_get(fresh);
+	return line_square_permissions(fresh);
 }
 
 /* A room's messages, or with thread set, one thread's (field 9, threadMid). */
@@ -2746,13 +2879,15 @@ J *line_square_leave_chat(Line *s, const char *chat_mid, gint64 member_rev,
 			square_rpc(s, "getSquareChat", creq, &ignored);
 		J *cmem = field(creply, "2");
 
+		/* SquareChatMember: 3 is the revision, 5 a notification flag. */
 		if (cmem)
-			member_rev = json_object_get_int64(field(cmem, "5"));
+			member_rev = json_object_get_int64(field(cmem, "3"));
 	}
 	g_autoptr(J) req = obj();
 
+	/* As the app's SquareRemoteDataSourceImpl: sayGoodbye is false. */
 	put_str(req, "2:str", chat_mid);
-	put_bool(req, "3:bool", TRUE);
+	put_bool(req, "3:bool", FALSE);
 	put_num(req, "4:i64", member_rev);
 	g_autoptr(J) ack = square_rpc(s, "leaveSquareChat", req, error);
 	if (!ack)
