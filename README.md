@@ -99,11 +99,11 @@ Incoming text supports Letter Sealing v1 and v2. A message encrypted to a key ge
 - Open the chat's **⋯** menu for announcements and shared content. You can browse, create, rename and delete albums, open or delete album photos, read, post, edit and delete group text notes, like/unlike notes, view and post note comments, and find polls referenced by group notes. Choose **Take screenshot** to open your desktop's screenshot picker and review the result as an attachment. A compatible XDG Screenshot portal is required.
 - In a one-to-one chat, the handset dials a voice call and the video button dials with your camera on. Both open a call stage at the top of that chat, and its messages and message bar stay usable underneath. Opening another chat shrinks the call to a bar at the bottom of the window; open the call's chat again, or press **Escape** and **Alt+C**, to switch between the two. Use **Mute** or **Unmute** to toggle your microphone, or press **Alt+M**. Use **Alt+V** for the camera. When either side turns a camera on, the stage shows a video tile for each person. Incoming calls ring as a card with green accept (**Alt+A**) and red decline (**Alt+D**) buttons. Voice uses native SDL audio, Opus and SRTP. Before your voice is encoded, RNNoise, a small neural noise suppressor, removes fan noise, wind and the hiss some laptop microphones pick up when the webcam beside them turns on, as LINE's own apps do. It costs about 0.5% of one CPU core. Set `LINE_NOISE_SUPPRESSION=0` to send the raw microphone.
 
-## Experimental group calls
+## Group calls
 
 Open a group chat and click the handset or camera to start or join a call. The call stage shows the participant roster and lets you keep browsing chats. In a video call, select a participant to focus their camera. Group calls are enabled by default. Set `LINE_EXPERIMENTAL_GROUP_VIDEO=0` to hide the group camera button or `LINE_EXPERIMENTAL_GROUP_CALLS=0` to disable group calls. Group video uses LINE’s EVS3 VP8 format.
 
-Live group calls with the official LINE Android app confirmed voice and camera video in both directions. A local relay fixture also exercises camera transmission and switching between two remote cameras. [Group call test results](docs/en/calls.md#group-calls)
+Group voice and video calls are in regular use with LINE's official apps: live calls confirmed voice and camera video in both directions. (The `LINE_EXPERIMENTAL_GROUP_*` variable names are kept for compatibility.) A local relay fixture also exercises camera transmission and switching between two remote cameras. [Group call test results](docs/en/calls.md#group-calls)
 
 ## Experimental video calls
 
