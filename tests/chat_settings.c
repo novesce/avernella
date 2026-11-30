@@ -285,6 +285,68 @@ static void birthday(void)
 	g_assert_cmpuint(calls, ==, nsteps);
 }
 
+static void friend_birthday(void)
+{
+	static const struct rpc_step steps[] = {
+		/*
+		 * GetContactCalendarEventsRequest(targetUsers, syncReason
+		 * USER_INITIATED, requiredContactCalendarEvents {BIRTHDAY})
+		 */
+		{ "/RE4", "getContactCalendarEvents",
+		  "{\"1\":{\"1\":[{\"1\":\"" BOT "\"}],\"2\":8,\"3\":[0]}}",
+		  "{\"0:obj\":{\"1:list:obj\":[{\"1:str\":\"" BOT
+		  "\",\"3:obj\":{\"1:map:i32:list:obj\":{\"0\":[{\"1:str\":"
+		  "\"e1\",\"2:i32\":0,\"4:i32\":7,\"5:i32\":4}]}}}]}}" },
+		/* A hidden birthday (state HIDE) is not shown. */
+		{ "/RE4", "getContactCalendarEvents",
+		  "{\"1\":{\"1\":[{\"1\":\"" BOT "\"}],\"2\":8,\"3\":[0]}}",
+		  "{\"0:obj\":{\"1:list:obj\":[{\"1:str\":\"" BOT
+		  "\",\"3:obj\":{\"1:map:i32:list:obj\":{\"0\":[{\"1:str\":"
+		  "\"e1\",\"2:i32\":1,\"3:i32\":1990,\"4:i32\":7,"
+		  "\"5:i32\":4}]}}}]}}" },
+	};
+	g_autoptr(GError) error = NULL;
+	Line s = session();
+
+	use(steps, G_N_ELEMENTS(steps));
+	g_autoptr(J) shown = line_friend_birthday(&s, BOT, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(json_object_get_int(field(shown, "month")), ==, 7);
+	g_assert_cmpint(json_object_get_int(field(shown, "day")), ==, 4);
+	g_assert_null(field(shown, "year"));
+	g_autoptr(J) hidden = line_friend_birthday(&s, BOT, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(json_object_object_length(hidden), ==, 0);
+	g_assert_null(line_friend_birthday(&s, SELF, &error));
+	g_assert_cmpuint(calls, ==, nsteps);
+}
+
+static void buddy_detail(void)
+{
+	static const struct rpc_step steps[] = {
+		/* getBuddyDetail_args: only field 4, buddyMid. */
+		{ "/BUDDY4", "getBuddyDetail", "{\"4\":\"" BOT "\"}",
+		  "{\"0:obj\":{\"1:str\":\"" BOT "\",\"2:i64\":1234,"
+		  "\"12:str\":\"Example Co.\",\"26:str\":\"@example\"}}" },
+		/* A reply for another account is refused. */
+		{ "/BUDDY4", "getBuddyDetail", "{\"4\":\"" BOT "\"}",
+		  "{\"0:obj\":{\"1:str\":\"" SELF "\"}}" },
+	};
+	g_autoptr(GError) error = NULL;
+	Line s = session();
+
+	use(steps, G_N_ELEMENTS(steps));
+	g_autoptr(J) row = line_buddy_detail(&s, BOT, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(json_object_get_int64(field(row, "members")), ==, 1234);
+	g_assert_cmpstr(strfield(row, "provider"), ==, "Example Co.");
+	g_assert_cmpstr(strfield(row, "searchId"), ==, "@example");
+	g_assert_null(line_buddy_detail(&s, BOT, &error));
+	g_clear_error(&error);
+	g_assert_null(line_buddy_detail(&s, GROUP, &error));
+	g_assert_cmpuint(calls, ==, nsteps);
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -293,5 +355,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/chat-settings/reactions", reactions);
 	g_test_add_func("/chat-settings/postback", postback);
 	g_test_add_func("/chat-settings/birthday", birthday);
+	g_test_add_func("/chat-settings/friend-birthday", friend_birthday);
+	g_test_add_func("/chat-settings/buddy-detail", buddy_detail);
 	return g_test_run();
 }

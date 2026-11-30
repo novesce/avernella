@@ -276,22 +276,21 @@ static void peer_fullscreen(void)
 static Json *share_request, *dial_request;
 static guint share_tag;
 
-void __real_ui_rpc(const char *method, Json *params, guint tag);
+gboolean __real_ui_rpc(const char *method, Json *params, guint tag);
 
-void __wrap_ui_rpc(const char *method, Json *params, guint tag)
+gboolean __wrap_ui_rpc(const char *method, Json *params, guint tag)
 {
 	if (!strcmp(method, "callStart")) {
 		g_assert_null(dial_request);
 		dial_request = params;
-		return;
+		return TRUE;
 	}
-	if (strcmp(method, "callShare")) {
-		__real_ui_rpc(method, params, tag);
-		return;
-	}
+	if (strcmp(method, "callShare"))
+		return __real_ui_rpc(method, params, tag);
 	g_assert_null(share_request);
 	share_request = params;
 	share_tag = tag;
+	return TRUE;
 }
 
 static void check_share_request(const char *chat, gboolean enable)

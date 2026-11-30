@@ -30,12 +30,13 @@ ssize_t __wrap_readlink(const char *path, char *buf, size_t size)
 	return __real_readlink(path, buf, size);
 }
 
-void ui_rpc(const char *method, Json *params, guint tag)
+gboolean ui_rpc(const char *method, Json *params, guint tag)
 {
 	g_assert_cmpstr(method, ==, "liffView");
 	g_clear_pointer(&request, json_object_put);
 	request = params;
 	request_tag = tag;
+	return TRUE;
 }
 
 const char *ui_tr(const char *english)

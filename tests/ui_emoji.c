@@ -38,7 +38,7 @@ void ui_apng_replay(cairo_surface_t *poster)
 	(void)poster;
 }
 
-void ui_rpc(const char *name, Json *p, guint tag)
+gboolean ui_rpc(const char *name, Json *p, guint tag)
 {
 	if (!strcmp(name, "sendSticker")) {
 		sends++;
@@ -55,6 +55,7 @@ void ui_rpc(const char *name, Json *p, guint tag)
 				29);
 	}
 	json_object_put(p);
+	return TRUE;
 }
 
 void ui_insert(Editor *e, const char *text)

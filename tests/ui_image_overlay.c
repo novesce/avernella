@@ -15,7 +15,7 @@
 static char *picture_id;
 static guint picture_tag, video_tag;
 
-void __wrap_ui_rpc(const char *method, Json *params, guint tag)
+gboolean __wrap_ui_rpc(const char *method, Json *params, guint tag)
 {
 	if (!strcmp(method, "photo") && tag) {
 		g_free(picture_id);
@@ -25,6 +25,7 @@ void __wrap_ui_rpc(const char *method, Json *params, guint tag)
 	if (!strcmp(method, "openVideo") && tag)
 		video_tag = tag;
 	json_object_put(params);
+	return TRUE;
 }
 
 static Json *message(const char *id, const char *type)

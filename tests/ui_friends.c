@@ -26,7 +26,7 @@ const char *ui_string(Json *o, const char *key, const char *fallback)
 		       fallback;
 }
 
-void ui_rpc(const char *name, Json *args, guint serial)
+gboolean ui_rpc(const char *name, Json *args, guint serial)
 {
 	g_free(method);
 	method = g_strdup(name);
@@ -34,6 +34,7 @@ void ui_rpc(const char *name, Json *args, guint serial)
 	params = args;
 	tag = serial;
 	calls++;
+	return TRUE;
 }
 
 void ui_restore_input(void)

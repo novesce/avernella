@@ -147,3 +147,11 @@ J *line_square_answer_join_request(Line *s, const char *square_mid,
  */
 J *line_square_poll_events(Line *s, gint64 *subscription_id, char **sync_token,
 			   J *my_members_by_square, GError **error);
+J *line_square_chat_mute(Line *s, const char *chat, gboolean mute,
+			 GError **error);
+J *line_square_invite_chat(Line *s, const char *chat, J *mids, GError **error);
+J *line_square_delete_chat(Line *s, const char *chat, GError **error);
+J *line_square_delete(Line *s, const char *square, GError **error);
+J *line_square_report(Line *s, const char *square, const char *chat,
+		      const char *message, const char *member, int type,
+		      GError **error);

@@ -995,6 +995,104 @@ J *line_update_birthday(Line *s, J *changes, gint32 seq, GError **error)
 	return row;
 }
 
+/*
+ * One friend's birthday, as the app's contact sync asks for it
+ * (getContactCalendarEvents, RelationServiceClient). Only an event the
+ * friend shows (state SHOW) with a real date is returned.
+ */
+J *line_friend_birthday(Line *s, const char *mid, GError **error)
+{
+	if (!valid_mid(mid) || *mid != 'u' || !g_strcmp0(mid, s->mid))
+		return fail(error, "Select a friend.");
+	g_autoptr(J) args = obj();
+	J *req = child(args, "1:obj"), *targets = json_object_new_array(),
+	  *target = obj(), *kinds = json_object_new_array();
+
+	json_object_object_add(req, "1:list:obj", targets);
+	json_object_array_add(targets, target);
+	put_string(target, "1:str", mid);
+	json_object_object_add(req, "2:i32",
+			       json_object_new_int(8)); /* USER_INITIATED */
+	json_object_object_add(req, "3:set:i32", kinds);
+	json_object_array_add(kinds, json_object_new_int(0)); /* BIRTHDAY */
+	g_autoptr(J) reply =
+		relation(s, "getContactCalendarEvents", args, error);
+	if (!reply)
+		return NULL;
+	J *responses = field(reply, "1");
+
+	for (size_t i = 0; json_object_is_type(responses, json_type_array) &&
+			   i < json_object_array_length(responses);
+	     i++) {
+		J *one = json_object_array_get_idx(responses, i);
+
+		if (g_strcmp0(strfield(one, "1"), mid))
+			continue;
+		J *events = field(field(field(one, "3"), "1"), "0");
+
+		for (size_t j = 0;
+		     json_object_is_type(events, json_type_array) &&
+		     j < json_object_array_length(events);
+		     j++) {
+			J *event = json_object_array_get_idx(events, j);
+			int year = json_object_get_int(field(event, "3")),
+			    month = json_object_get_int(field(event, "4")),
+			    day = json_object_get_int(field(event, "5"));
+
+			if (json_object_get_int(field(event, "2")) != 0 ||
+			    month < 1 || month > 12 || day < 1 || day > 31)
+				continue;
+			J *row = obj();
+
+			json_object_object_add(row, "month",
+					       json_object_new_int(month));
+			json_object_object_add(row, "day",
+					       json_object_new_int(day));
+			if (year >= 1900 && year <= 2100)
+				json_object_object_add(
+					row, "year", json_object_new_int(year));
+			return row;
+		}
+	}
+	return obj();
+}
+
+/*
+ * An official account's public details, read when its card opens, as the
+ * app's BuddyService client does: getBuddyDetail on /BUDDY4 with
+ * {4: buddyMid}. BuddyDetail: 2 memberCount, 12 channelProviderName,
+ * 26 searchId.
+ */
+J *line_buddy_detail(Line *s, const char *mid, GError **error)
+{
+	if (!valid_mid(mid) || *mid != 'u')
+		return fail(error, "Select an official account.");
+	g_autoptr(J) args = obj();
+
+	put_string(args, "4:str", mid);
+	g_autoptr(J) raw =
+		line_rpc(s, "/BUDDY4", "getBuddyDetail", args, error);
+	s->service_code = -1;
+	if (!raw)
+		return NULL;
+	if (!json_object_is_type(raw, json_type_object) ||
+	    g_strcmp0(strfield(raw, "1"), mid))
+		return fail(error, "LINE returned an unreadable account.");
+	J *row = obj();
+	gint64 members = json_object_get_int64(field(raw, "2"));
+	const char *provider = clean_string(field(raw, "12"), 200);
+	const char *search = clean_string(field(raw, "26"), 100);
+
+	if (members > 0)
+		json_object_object_add(row, "members",
+				       json_object_new_int64(members));
+	if (provider && *provider)
+		put_string(row, "provider", provider);
+	if (search && *search)
+		put_string(row, "searchId", search);
+	return row;
+}
+
 J *line_own_profile(Line *s, GError **error)
 {
 	g_autoptr(J) args = obj();

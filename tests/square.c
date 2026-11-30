@@ -180,9 +180,64 @@ CURLcode __wrap_curl_easy_getinfo(CURL *curl, CURLINFO option, ...)
 	return CURLE_OK;
 }
 
+/*
+ * Scripted steps, as in tests/friends.c: each request is encoded to Compact
+ * Thrift, decoded and compared field by field, and each reply goes through
+ * the real decoder.
+ */
+struct rpc_step {
+	const char *method, *request, *reply;
+};
+static const struct rpc_step *script;
+static guint script_calls, script_steps;
+
+static void use_script(const struct rpc_step *steps, guint n)
+{
+	script = steps;
+	script_steps = n;
+	script_calls = 0;
+}
+
+static J *scripted(Line *s, const char *path, const char *method, J *args,
+		   GError **error)
+{
+	g_autoptr(GError) validation = NULL;
+	g_autoptr(GBytes) call = line_encode_call(method, args, &validation);
+	gsize bytes, header = 4 + strlen(method);
+
+	g_assert_cmpuint(script_calls, <, script_steps);
+	const struct rpc_step *step = &script[script_calls++];
+
+	g_assert_cmpstr(path, ==, "/SQ1");
+	g_assert_cmpstr(method, ==, step->method);
+	g_assert_no_error(validation);
+	const guint8 *wire = g_bytes_get_data(call, &bytes);
+
+	g_autoptr(J) request =
+		line_decode_struct(wire + header, bytes - header, &validation);
+	g_assert_no_error(validation);
+	g_autoptr(J) expected = json_tokener_parse(step->request);
+	if (!json_object_equal(expected, request))
+		g_error("Unexpected arguments for %s: %s", method,
+			json_object_to_json_string(request));
+	s->service_code = -1;
+	g_autoptr(J) synthetic = json_tokener_parse(step->reply);
+	g_autoptr(GBytes) result =
+		line_encode_call(method, synthetic, &validation);
+	g_assert_no_error(validation);
+	wire = g_bytes_get_data(result, &bytes);
+	g_autofree guint8 *response = g_memdup2(wire, bytes);
+
+	response[1] = 0x41; /* reply */
+	return line_decode_reply(method, response, bytes, &s->service_code,
+				 error);
+}
+
 J *line_rpc(Line *s, const char *path, const char *method, J *args,
 	    GError **error)
 {
+	if (script)
+		return scripted(s, path, method, args, error);
 	rpc_calls++;
 	g_free(last_method);
 	last_method = g_strdup(method);
@@ -1067,6 +1122,92 @@ static void test_peer_reads(void)
 	json_object_put(s.pictures);
 }
 
+/* Room mute, invites, deletion and reports, as LINE 26.19 sends them. */
+static void test_square_actions(void)
+{
+	static const struct rpc_step steps[] = {
+		{ "getSquareChat", "{\"1\":{\"1\":\"" CHAT_MID "\"}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:str\":\"" CHAT_MID
+		  "\",\"3:i32\":1,\"6:i64\":9},\"2:obj\":{\"1:str\":\"" ME_MEM
+		  "\",\"2:str\":\"" CHAT_MID "\",\"3:i64\":5,\"4:i32\":1,"
+		  "\"5:bool\":true,\"6:bool\":false}}}" },
+		/*
+		 * UpdateSquareChatMemberRequest(updatedAttrs
+		 * {NOTIFICATION_MESSAGE}, the whole SquareChatMember)
+		 */
+		{ "updateSquareChatMember",
+		  "{\"1\":{\"2\":[6],\"3\":{\"1\":\"" ME_MEM
+		  "\",\"2\":\"" CHAT_MID
+		  "\",\"3\":5,\"4\":1,\"5\":false,\"6\":false}}}",
+		  "{\"0:obj\":{\"1:obj\":{\"5:bool\":false}}}" },
+		/* InviteIntoSquareChatRequest(inviteeMids, squareChatMid) */
+		{ "inviteIntoSquareChat",
+		  "{\"1\":{\"1\":[\"" SELF_MID "\"],\"2\":\"" CHAT_MID "\"}}",
+		  "{\"0:obj\":{\"1:list:str\":[\"" SELF_MID "\"]}}" },
+		/* DeleteSquareChatRequest(squareChatMid, revision) */
+		{ "getSquareChat", "{\"1\":{\"1\":\"" SUB_MID "\"}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:str\":\"" SUB_MID
+		  "\",\"3:i32\":1,\"6:i64\":12}}}" },
+		{ "deleteSquareChat",
+		  "{\"1\":{\"2\":\"" SUB_MID "\",\"3\":12}}",
+		  "{\"0:obj\":{}}" },
+		/* The main room is refused before any delete. */
+		{ "getSquareChat", "{\"1\":{\"1\":\"" CHAT_MID "\"}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:str\":\"" CHAT_MID
+		  "\",\"3:i32\":4,\"6:i64\":3}}}" },
+		/* DeleteSquareRequest(mid, revision), admins only. */
+		{ "getSquare", "{\"1\":{\"2\":\"" SQ_MID "\"}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:str\":\"" SQ_MID
+		  "\",\"10:i64\":44},\"2:obj\":{\"8:i32\":1}}}" },
+		{ "deleteSquare", "{\"1\":{\"2\":\"" SQ_MID "\",\"3\":44}}",
+		  "{\"0:obj\":{}}" },
+		/* Reports: ReportType 7 is SCAM, 1 ADVERTISING. */
+		{ "reportSquareMessage",
+		  "{\"1\":{\"2\":\"" SQ_MID "\",\"3\":\"" CHAT_MID
+		  "\",\"4\":\"123\",\"5\":7}}",
+		  "{\"0:obj\":{}}" },
+		{ "reportSquareMember",
+		  "{\"1\":{\"2\":\"" PEER_MEM "\",\"3\":3,\"5\":\"" CHAT_MID
+		  "\"}}",
+		  "{\"0:obj\":{}}" },
+		{ "reportSquare", "{\"1\":{\"2\":\"" SQ_MID "\",\"3\":1}}",
+		  "{\"0:obj\":{}}" },
+	};
+	g_autoptr(GError) error = NULL;
+	Line s = { .service_code = -1 };
+
+	use_script(steps, G_N_ELEMENTS(steps));
+	g_autoptr(J) muted = line_square_chat_mute(&s, CHAT_MID, TRUE, &error);
+	g_assert_no_error(error);
+	g_assert_true(
+		json_object_get_boolean(field(muted, "notificationDisabled")));
+	g_autoptr(J) mids = json_tokener_parse("[\"" SELF_MID "\"]");
+	g_autoptr(J) invited =
+		line_square_invite_chat(&s, CHAT_MID, mids, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(json_object_get_int(field(invited, "invited")), ==, 1);
+	g_autoptr(J) gone = line_square_delete_chat(&s, SUB_MID, &error);
+	g_assert_no_error(error);
+	g_assert_null(line_square_delete_chat(&s, CHAT_MID, &error));
+	g_clear_error(&error);
+	g_autoptr(J) deleted = line_square_delete(&s, SQ_MID, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) r1 = line_square_report(&s, SQ_MID, CHAT_MID, "123", NULL,
+					     7, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) r2 = line_square_report(&s, SQ_MID, CHAT_MID, NULL,
+					     PEER_MEM, 3, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) r3 =
+		line_square_report(&s, SQ_MID, NULL, NULL, NULL, 1, &error);
+	g_assert_no_error(error);
+	g_assert_null(
+		line_square_report(&s, SQ_MID, NULL, NULL, NULL, 8, &error));
+	g_clear_error(&error);
+	g_assert_cmpuint(script_calls, ==, script_steps);
+	script = NULL;
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -1079,5 +1220,6 @@ int main(int argc, char **argv)
 	g_test_add_func("/square/discover-and-forward",
 			test_discover_and_forward);
 	g_test_add_func("/square/peer-reads", test_peer_reads);
+	g_test_add_func("/square/actions", test_square_actions);
 	return g_test_run();
 }

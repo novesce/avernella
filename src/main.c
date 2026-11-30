@@ -66,6 +66,8 @@ struct image_job {
 struct line_worker {
 	Line session;
 	LineStickers *stickers;
+	/* Sticker packs getProductV2 reported as free, by product ID. */
+	J *free_stickers;
 	int dir, timer, renewal_timer, credentials_fd;
 	gboolean ready, latest_history, foreground;
 	gboolean offline, verify_on_reconnect, online_chats, archived_page;
@@ -245,6 +247,7 @@ static void clear_view(struct line_worker *w)
 	g_clear_pointer(&w->friends, json_object_put);
 	g_clear_pointer(&w->recommendations, json_object_put);
 	g_clear_pointer(&w->cards, json_object_put);
+	g_clear_pointer(&w->free_stickers, json_object_put);
 	g_clear_pointer(&w->requests, json_object_put);
 	g_clear_pointer(&w->opened_chats, json_object_put);
 	g_clear_pointer(&w->invited_groups, json_object_put);
@@ -2556,6 +2559,25 @@ static J *profile_card(struct line_worker *w, const char *id, GError **error)
 
 	if (row)
 		remember_card(w, row);
+	if (row && json_object_get_boolean(field(row, "official"))) {
+		/* Account details are extra: the card shows without them. */
+		g_autoptr(GError) ignored = NULL;
+		J *buddy = line_buddy_detail(s, id, &ignored);
+
+		if (buddy && json_object_object_length(buddy))
+			json_object_object_add(row, "buddy", buddy);
+		else
+			json_object_put(buddy);
+	} else if (row && json_object_get_boolean(field(row, "friend"))) {
+		/* A birthday is extra: the card shows without it. */
+		g_autoptr(GError) ignored = NULL;
+		J *birthday = line_friend_birthday(s, id, &ignored);
+
+		if (birthday && json_object_object_length(birthday))
+			json_object_object_add(row, "birthday", birthday);
+		else
+			json_object_put(birthday);
+	}
 	return row;
 }
 
@@ -2835,10 +2857,19 @@ static J *chat_setting(struct line_worker *w, const char *method,
 	const char *last = strfield(params, "last");
 	J *muted = field(params, "muted");
 
-	if (line_is_square_chat(chat) || (*chat != 'u' && *chat != 'c'))
-		return problem(error, "Choose a person or group chat.");
 	if (mute && !json_object_is_type(muted, json_type_boolean))
 		return problem(error, "Choose whether to mute this chat.");
+	if (mute && line_is_square_chat(chat)) {
+		/* SquareService calls carry no request sequence. */
+		if (w->offline)
+			return problem(
+				error,
+				"Reconnect to LINE to complete this action.");
+		return line_square_chat_mute(
+			s, chat, json_object_get_boolean(muted), error);
+	}
+	if (line_is_square_chat(chat) || (*chat != 'u' && *chat != 'c'))
+		return problem(error, "Choose a person or group chat.");
 	if (!mute &&
 	    (!summary || !last || g_strcmp0(last, strfield(summary, "lastId"))))
 		return problem(error, "Refresh the chat list, then try again.");
@@ -3068,6 +3099,65 @@ static J *square_dispatch(struct line_worker *w, const char *method, J *params,
 				       "Select a message in this OpenChat.");
 		return line_square_destroy_message(
 			s, chat, strfield(params, "id"), error);
+	}
+	gboolean known_chat = chat && g_hash_table_contains(w->chats, chat),
+		 known_square = smid && field(w->squares, smid);
+
+	if (!strcmp(method, "squareInviteChat")) {
+		J *users = field(params, "users");
+
+		if (!known_chat || !json_object_is_type(users, json_type_array))
+			return problem(error, "Choose an OpenChat room.");
+		for (size_t i = 0; i < json_object_array_length(users); i++) {
+			const char *id = json_object_get_string(
+				json_object_array_get_idx(users, i));
+			J *row = id ? field(w->friends, id) : NULL;
+
+			if (!row || !visible_friend(row))
+				return problem(
+					error,
+					"Choose friends from your directory.");
+		}
+		return line_square_invite_chat(s, chat, users, error);
+	}
+	if (!strcmp(method, "squareDeleteChat")) {
+		if (!known_chat)
+			return problem(error, "Choose an OpenChat room.");
+		J *res = line_square_delete_chat(s, chat, error);
+
+		if (res) {
+			g_hash_table_remove(w->chats, chat);
+			json_object_object_del(w->opened_chats, chat);
+			json_object_object_del(w->unread_heads, chat);
+			drop_chat_archive(w, chat);
+			clear_global_search(w);
+		}
+		return res;
+	}
+	if (!strcmp(method, "squareDelete")) {
+		if (!known_square)
+			return problem(error,
+				       "Open this OpenChat's info again.");
+		return line_square_delete(s, smid, error);
+	}
+	if (!strcmp(method, "squareReport")) {
+		const char *id = strfield(params, "id"),
+			   *member = strfield(params, "member");
+		J *reason = field(params, "reason");
+
+		if (!known_square || (chat && !known_chat) ||
+		    !json_object_is_type(reason, json_type_int))
+			return problem(error, "Choose what to report and why.");
+		if (id && (g_strcmp0(chat, w->history_chat) ||
+			   !field(w->messages, id)))
+			return problem(error,
+				       "Select a message in this OpenChat.");
+		if (w->offline)
+			return problem(
+				error,
+				"Reconnect to LINE to complete this action.");
+		return line_square_report(s, smid, chat, id, member,
+					  json_object_get_int(reason), error);
 	}
 	return NULL;
 }
@@ -3325,6 +3415,36 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 		}
 		return line_emoji_catalog_page(s, (guint)offset, (guint)limit,
 					       query, error);
+	}
+	if (!strcmp(method, "stickerProduct")) {
+		const char *id = strfield(params, "id");
+		J *row = line_sticker_product(s, id, error);
+
+		if (row && json_object_get_boolean(field(row, "free"))) {
+			ensure(&w->free_stickers);
+			json_object_object_add(w->free_stickers, id,
+					       json_object_new_boolean(TRUE));
+		}
+		return row;
+	}
+	if (!strcmp(method, "stickerGetFree")) {
+		const char *id = strfield(params, "id");
+
+		/* Only a pack LINE just showed as free, one press at a time. */
+		if (!id || !field(w->free_stickers, id))
+			return problem(error,
+				       "Open the sticker pack link again.");
+		if (w->offline)
+			return problem(
+				error,
+				"Reconnect to LINE to complete this action.");
+		if (!w->stickers)
+			w->stickers = line_stickers_new();
+		J *row = line_sticker_get_free(s, w->stickers, id, error);
+
+		if (row)
+			json_object_object_del(w->free_stickers, id);
+		return row;
 	}
 	if (!strcmp(method, "releaseMedia")) {
 		const char *lease = strfield(params, "lease");

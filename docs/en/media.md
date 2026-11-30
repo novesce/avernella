@@ -138,6 +138,12 @@ Artwork URLs are `https://stickershop.line-scdn.net/stickershop/v1/sticker/<id>/
 
 **Receiving:** `line_sticker_message_asset()` builds the artwork URL from a received message's metadata.
 
+### Free sticker packs
+
+Open a sticker pack link (`https://line.me/S/sticker/<id>`, `https://store.line.me/stickershop/product/<id>` or `line://shop/sticker/detail/<id>`) and Avernella asks LINE about the pack with `stickerProduct` → `line_sticker_product()`: `getProductV2` on `/TSHOP4` with `{2: {1: 1 (STICKER), 2: product ID}}`. ProductDetail gives 11 name, 12 author, 31 owned, 51 onSale, 54 availableForMyself and 62 price. A pack you don't own that is on sale, available to you and priced `"0"` counts as free; the worker remembers it, and only such a pack can be ordered.
+
+After you confirm in a dialog, `stickerGetFree` → `line_sticker_get_free()` reads your region from `getProfile` (field 12) and calls `placePurchaseOrderForFreeProduct` on `/TSHOP4` with the PurchaseOrder the app's `x06.f.i()` builds: `{1: "stickershop", 2: product ID, 5: your MID, 11: {1: "NLC", 2: "0", 3: "0"}, 12: false, 21: {1: language, 2: region}, 31: {}}`. The language follows the app's `util.r0.a()`: the bare code (`th`), except `zh_TW`, `zh_CN`, `zh_HK`, Portuguese with its country, and `es_ES`. LINE decides whether the order goes through; any refusal is shown as is. The sticker catalog reloads afterwards. Paid packs are not offered: buy them in LINE on your phone.
+
 ## LINE emoji
 
 [`emoji.c`](../../src/emoji.c). LINE emoji (*sticons*) are small pictures inside text, identified by a **product ID** (24 lowercase hex digits) and an **item ID** (three decimal digits, `001` and up). `line_emoji_id_valid()` checks both forms before they go anywhere near a URL.

@@ -337,7 +337,8 @@ gboolean ui_history_text_range(const char *id, int x, int y, int clicks,
 char *ui_history_selection_text(Json *row);
 void ui_unread_clear(void);
 
-void ui_rpc(const char *method, Json *params, guint tag); /* consumes params */
+/* Consumes params. FALSE when there is no worker to send it to. */
+gboolean ui_rpc(const char *method, Json *params, guint tag);
 void ui_sign_out(void);
 const char *ui_build_commit(void);
 /* The file picker in avatar mode; the choice goes to ui_profile. */

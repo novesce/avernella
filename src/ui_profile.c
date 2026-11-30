@@ -427,6 +427,48 @@ static void button(Rect r, const char *label, guint fill, guint ink,
  * The popout and the profile preview share this card. Height depends on
  * the status text; *height reports it for placement.
  */
+/* A friend's shared birthday in the interface language, or NULL. */
+static char *birthday_label(Json *b)
+{
+	int month = json_object_get_int(ui_field(b, "month")),
+	    day = json_object_get_int(ui_field(b, "day")),
+	    year = json_object_get_int(ui_field(b, "year"));
+
+	if (month < 1 || month > 12 || day < 1 || day > 31)
+		return NULL;
+	/* 2000 is a leap year, so 29 February has a date without a year. */
+	g_autoptr(GDateTime) when = g_date_time_new_utc(year > 0 ? year : 2000,
+							month, day, 0, 0, 0);
+
+	if (!when)
+		return NULL;
+	return ui_lang_date(when, year > 0 ? _("%B %e, %Y") : _("%B %e"));
+}
+
+/* "1234 friends · Provider · @id" for an official account, or NULL. */
+static char *buddy_label(Json *b)
+{
+	g_autoptr(GString) out = g_string_new(NULL);
+	gint64 members = json_object_get_int64(ui_field(b, "members"));
+	const char *provider = ui_string(b, "provider", NULL);
+	const char *search = ui_string(b, "searchId", NULL);
+
+	if (members > 0) {
+		g_autofree char *count =
+			g_strdup_printf("%" G_GINT64_FORMAT, members);
+		g_autofree char *line = g_strdup_printf(_("%s friends"), count);
+
+		g_string_append(out, line);
+	}
+	if (provider)
+		g_string_append_printf(out, "%s%s", out->len ? " · " : "",
+				       provider);
+	if (search)
+		g_string_append_printf(out, "%s%s", out->len ? " · " : "",
+				       search);
+	return out->len ? g_string_free(g_steal_pointer(&out), FALSE) : NULL;
+}
+
 static int draw_card(Json *row, int x, int y, int w, gboolean actions)
 {
 	const char *name = ui_string(row, "name", "");
@@ -444,7 +486,12 @@ static int draw_card(Json *row, int x, int y, int w, gboolean actions)
 	gboolean chips = self || flag(row, "friend") || flag(row, "favorite") ||
 			 flag(row, "official") || flag(row, "blocked");
 	int info_y = 108 + 32 + (second ? 22 : 0) + (chips ? 28 : 0) + 8;
-	int inner_h = 46 + (*status ? status_h : 20);
+	g_autofree char *birthday = birthday_label(ui_field(row, "birthday"));
+	g_autofree char *buddy = buddy_label(ui_field(row, "buddy"));
+	const char *extra_title = birthday ? _("BIRTHDAY") :
+					     _("OFFICIAL ACCOUNT");
+	const char *extra = birthday ? birthday : buddy;
+	int inner_h = 46 + (*status ? status_h : 20) + (extra ? 52 : 0);
 	int h = info_y + inner_h + 12 + (actions ? 44 : 0) +
 		(p.note && actions ? 22 : 0);
 
@@ -494,6 +541,16 @@ static int draw_card(Json *row, int x, int y, int w, gboolean actions)
 					       _("No status message yet."),
 			(Rect){ inner.x + 12, inner.y + 34, inner.w - 24, 20 },
 			14, 400, MUTED, FALSE);
+	if (extra) {
+		int at = inner.y + inner.h - 52;
+
+		ui_draw_label(extra_title,
+			      (Rect){ inner.x + 12, at + 4, inner.w - 24, 16 },
+			      12, 700, HEADING, FALSE);
+		ui_draw_label(extra,
+			      (Rect){ inner.x + 12, at + 24, inner.w - 24, 20 },
+			      14, 400, INK, FALSE);
+	}
 	if (!actions)
 		return h;
 	int by = inner.y + inner.h + 12;

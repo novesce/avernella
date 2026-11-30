@@ -21,7 +21,8 @@ enum oc_page {
 	OC_INVITE,
 	OC_SETTINGS,
 	OC_ROOMS,
-	OC_CONFIRM
+	OC_CONFIRM,
+	OC_REPORT
 };
 
 enum oc_confirm_kind {
@@ -31,7 +32,9 @@ enum oc_confirm_kind {
 	CONF_KICK,
 	CONF_BAN,
 	CONF_PROMOTE,
-	CONF_DEMOTE
+	CONF_DEMOTE,
+	CONF_DELETE_CHAT,
+	CONF_DELETE_SQUARE
 };
 
 struct hub_item {
@@ -45,6 +48,8 @@ static struct {
 	guint serial, pending;
 	char *chat, *square_mid, *notice;
 	char *confirm_member, *confirm_name;
+	/* What a report is about: a message, a member, or neither. */
+	char *report_id, *report_member;
 	char *invite_url, *member_cursor, *search_cursor;
 	QRcode *qr;
 	Json *detail, *preview, *group_preview, *categories, *members,
@@ -56,8 +61,16 @@ static struct {
 	Editor ed[5]; /* Reusable text fields per page. */
 	/* Cached hit rectangles computed during draw. */
 	Rect dialog, list, tab[4], close_btn, primary, secondary, extra[8];
-	Rect ed_rect[5], sw_rect[2], cycle_rect[2];
+	Rect ed_rect[5], sw_rect[2], cycle_rect[2], more[4], reasons[7];
 } oc;
+
+/* LINE's ReportType values 1 to 7, in the app's order. */
+static const char *const report_reasons[] = {
+	N_("Advertising or spam"), N_("Sexual harassment"),
+	N_("Harassment"),	   N_("Other"),
+	N_("Unrelated content"),   N_("Impersonation"),
+	N_("Scam or fraud")
+};
 
 static gboolean hit(Rect r, int x, int y)
 {
@@ -172,6 +185,8 @@ void ui_openchat_reset(void)
 	oc.serial = serial;
 	oc.cursor = -1;
 	ui.dirty = TRUE;
+	g_clear_pointer(&oc.report_id, g_free);
+	g_clear_pointer(&oc.report_member, g_free);
 }
 
 gboolean ui_openchat_active(void)
@@ -213,6 +228,8 @@ static void enter_page(enum oc_page page)
 	oc.field_focus = has_editor() ? 0 : -1;
 	set_str(&oc.notice, NULL);
 	memset(oc.extra, 0, sizeof(oc.extra));
+	memset(oc.more, 0, sizeof(oc.more));
+	memset(oc.reasons, 0, sizeof(oc.reasons));
 	memset(oc.ed_rect, 0, sizeof(oc.ed_rect));
 	memset(oc.sw_rect, 0, sizeof(oc.sw_rect));
 	memset(oc.cycle_rect, 0, sizeof(oc.cycle_rect));
@@ -657,6 +674,12 @@ static void submit_primary(void)
 			json_object_object_add(p, "chat",
 					       json_object_new_string(oc.chat));
 			rpc("squareLeaveChat", p);
+		} else if (oc.confirm == CONF_DELETE_CHAT && oc.chat) {
+			json_object_object_add(p, "chat",
+					       json_object_new_string(oc.chat));
+			rpc("squareDeleteChat", p);
+		} else if (oc.confirm == CONF_DELETE_SQUARE) {
+			rpc("squareDelete", p);
 		} else if (oc.confirm_member) {
 			const char *act = oc.confirm == CONF_KICK ? "kick" :
 					  oc.confirm == CONF_BAN  ? "ban" :
@@ -903,6 +926,26 @@ gboolean ui_openchat_reply(const char *method, guint tag, Json *result,
 	} else if (!strcmp(method, "squareApproveMember") ||
 		   !strcmp(method, "squareRejectMember")) {
 		load_requests();
+	} else if (!strcmp(method, "squareReport")) {
+		enum oc_page back = oc.return_page;
+
+		if (back == OC_CLOSED || back == OC_REPORT)
+			close_openchat();
+		else
+			enter_page(back);
+		ui_status(_("Report sent. LINE will review it."));
+	} else if (!strcmp(method, "squareDelete") ||
+		   !strcmp(method, "squareDeleteChat")) {
+		g_autofree char *gone = g_strdup(oc.chat);
+		gboolean room_only = !strcmp(method, "squareDeleteChat");
+
+		close_openchat();
+		if (gone && room_only)
+			ui_group_left(gone);
+		else
+			ui_refresh();
+		ui_status(room_only ? _("Room deleted.") :
+				      _("OpenChat deleted."));
 	} else if (!strcmp(method, "squareLeave") ||
 		   !strcmp(method, "squareLeaveChat")) {
 		g_autofree char *left_chat = g_strdup(oc.chat);
@@ -917,6 +960,50 @@ gboolean ui_openchat_reply(const char *method, guint tag, Json *result,
 	}
 	ui.dirty = TRUE;
 	return TRUE;
+}
+
+static void open_report(const char *message, const char *member)
+{
+	set_str(&oc.report_id, message);
+	set_str(&oc.report_member, member);
+	oc.return_page = oc.page == OC_CLOSED ? OC_CLOSED : oc.page;
+	enter_page(OC_REPORT);
+}
+
+static void send_report(int reason)
+{
+	Json *p = json_object_new_object();
+
+	if (oc.square_mid)
+		json_object_object_add(p, "squareMid",
+				       json_object_new_string(oc.square_mid));
+	if (oc.chat && (oc.report_id || oc.report_member || !oc.square_mid))
+		json_object_object_add(p, "chat",
+				       json_object_new_string(oc.chat));
+	if (oc.report_id)
+		json_object_object_add(p, "id",
+				       json_object_new_string(oc.report_id));
+	if (oc.report_member)
+		json_object_object_add(
+			p, "member", json_object_new_string(oc.report_member));
+	json_object_object_add(p, "reason", json_object_new_int(reason));
+	rpc("squareReport", p);
+}
+
+/* A message in the open OpenChat room, from its message menu. */
+void ui_openchat_report_message(const char *chat, const char *id)
+{
+	Json *row = ui_selected_chat();
+	const char *smid = ui_string(row, "squareMid", NULL);
+
+	if (!ui.connected || !chat || chat[0] != 'm' || !id || !smid ||
+	    g_strcmp0(chat, ui.selected))
+		return;
+	ui_openchat_reset();
+	set_str(&oc.chat, chat);
+	set_str(&oc.square_mid, smid);
+	open_report(id, NULL);
+	oc.return_page = OC_CLOSED;
 }
 
 static void open_profile_editor(void)
@@ -983,6 +1070,11 @@ gboolean ui_openchat_event(SDL_Event *e)
 
 		if (sym == SDLK_ESCAPE && !oc.pending) {
 			if (oc.page == OC_CONFIRM)
+				enter_page(oc.return_page);
+			else if (oc.page == OC_REPORT &&
+				 oc.return_page == OC_CLOSED)
+				close_openchat();
+			else if (oc.page == OC_REPORT)
 				enter_page(oc.return_page);
 			else if (oc.page == OC_MEMBERS ||
 				 oc.page == OC_REQUESTS ||
@@ -1115,6 +1207,11 @@ gboolean ui_openchat_event(SDL_Event *e)
 		if (hit(oc.secondary, x, y)) {
 			if (oc.page == OC_CONFIRM)
 				enter_page(oc.return_page);
+			else if (oc.page == OC_REPORT &&
+				 oc.return_page == OC_CLOSED)
+				close_openchat();
+			else if (oc.page == OC_REPORT)
+				enter_page(oc.return_page);
 			else if (oc.page == OC_MEMBERS ||
 				 oc.page == OC_REQUESTS ||
 				 oc.page == OC_MY_PROFILE ||
@@ -1154,6 +1251,21 @@ gboolean ui_openchat_event(SDL_Event *e)
 					      ui_string(oc.detail, "chatName",
 							ui_string(oc.detail,
 								  "name", "")));
+			else if (oc.chat && hit(oc.more[0], x, y)) {
+				g_autofree char *room = g_strdup(oc.chat);
+
+				close_openchat();
+				ui_groups_invite_openchat(room);
+			} else if (hit(oc.more[1], x, y))
+				open_report(NULL, NULL);
+			else if (oc.chat && hit(oc.more[2], x, y))
+				start_confirm(CONF_DELETE_CHAT, OC_INFO, NULL,
+					      ui_string(oc.detail, "chatName",
+							ui_string(oc.detail,
+								  "name", "")));
+			else if (hit(oc.more[3], x, y))
+				start_confirm(CONF_DELETE_SQUARE, OC_INFO, NULL,
+					      ui_string(oc.detail, "name", ""));
 			return TRUE;
 		}
 		if (oc.page == OC_MY_PROFILE && hit(oc.extra[0], x, y)) {
@@ -1214,9 +1326,28 @@ gboolean ui_openchat_event(SDL_Event *e)
 			load_info(it->square_mid, it->chat_mid);
 			return TRUE;
 		}
+		if (oc.page == OC_REPORT) {
+			for (int i = 0; i < (int)G_N_ELEMENTS(oc.reasons); i++)
+				if (!oc.pending && hit(oc.reasons[i], x, y)) {
+					send_report(i + 1);
+					break;
+				}
+			return TRUE;
+		}
 		if (oc.page == OC_MEMBERS) {
 			if (hit(oc.extra[0], x, y) && oc.member_cursor) {
 				load_members(TRUE);
+				return TRUE;
+			}
+			if (hit(oc.more[0], x, y) && oc.cursor >= 0 &&
+			    oc.members &&
+			    (size_t)oc.cursor <
+				    json_object_array_length(oc.members)) {
+				open_report(NULL,
+					    ui_string(json_object_array_get_idx(
+							      oc.members,
+							      oc.cursor),
+						      "id", NULL));
 				return TRUE;
 			}
 			Json *sel =
@@ -1356,6 +1487,7 @@ void ui_openchat_draw(void)
 			    oc.page == OC_SETTINGS ? _("OpenChat settings") :
 			    oc.page == OC_ROOMS	   ? _("OpenChat rooms") :
 			    oc.page == OC_CONFIRM  ? _("Confirm action") :
+			    oc.page == OC_REPORT   ? _("Report") :
 						     _("OpenChat");
 
 	ui_draw_label(title, (Rect){ x + 20, y + 16, w - 72, 32 }, 20, 700,
@@ -1779,6 +1911,27 @@ void ui_openchat_draw(void)
 				ui_draw_button(oc.extra[7], _("Leave room"),
 					       FALSE);
 			}
+			cy += 48;
+			if (oc.chat) {
+				oc.more[0] = (Rect){ cx, cy, bw, 38 };
+				ui_draw_button(oc.more[0], _("Invite friends"),
+					       FALSE);
+			}
+			oc.more[1] = (Rect){ cx + bw + 12, cy, bw, 38 };
+			ui_draw_button(oc.more[1], _("Report OpenChat…"),
+				       FALSE);
+			if (!strcmp(role, "admin")) {
+				cy += 48;
+				if (oc.chat) {
+					oc.more[2] = (Rect){ cx, cy, bw, 38 };
+					ui_draw_button(oc.more[2],
+						       _("Delete room…"),
+						       FALSE);
+				}
+				oc.more[3] = (Rect){ cx + bw + 12, cy, bw, 38 };
+				ui_draw_button(oc.more[3],
+					       _("Delete OpenChat…"), FALSE);
+			}
 		}
 		oc.secondary = (Rect){ cx, bottom, 110, 36 };
 		ui_draw_button(oc.secondary, _("Close"), FALSE);
@@ -1863,6 +2016,16 @@ void ui_openchat_draw(void)
 					ui_draw_button(oc.extra[3], _("Ban"),
 						       FALSE);
 				}
+			}
+		}
+		if (oc.cursor >= 0 && (size_t)oc.cursor < n) {
+			Json *sel = json_object_array_get_idx(oc.members,
+							      oc.cursor);
+
+			if (g_strcmp0(ui_string(sel, "id", ""),
+				      ui_string(oc.detail, "myMemberId", ""))) {
+				oc.more[0] = (Rect){ cx + cw - 96, my, 96, 34 };
+				ui_draw_button(oc.more[0], _("Report…"), FALSE);
 			}
 		}
 		oc.secondary = (Rect){ cx, bottom, 110, 36 };
@@ -2028,6 +2191,25 @@ void ui_openchat_draw(void)
 			oc.extra[0] = (Rect){ x + w - 150, bottom, 130, 36 };
 			ui_draw_button(oc.extra[0], _("Join room"), TRUE);
 		}
+	} else if (oc.page == OC_REPORT) {
+		ui_draw_label(oc.report_id ?
+				      _("Why are you reporting this message?") :
+			      oc.report_member ?
+				      _("Why are you reporting this member?") :
+				      _("Why are you reporting this OpenChat?"),
+			      (Rect){ cx, cy, cw, 24 }, 15, 600, UI_HEADING,
+			      FALSE);
+		cy += 34;
+		for (int i = 0; i < (int)G_N_ELEMENTS(report_reasons) &&
+				cy + 36 < bottom - 8;
+		     i++, cy += 42) {
+			oc.reasons[i] = (Rect){ cx, cy, cw, 36 };
+			ui_draw_button(oc.reasons[i], _(report_reasons[i]),
+				       FALSE);
+		}
+		oc.secondary = (Rect){ cx, bottom, 110, 36 };
+		ui_draw_button(oc.secondary,
+			       oc.pending ? _("Working…") : _("Cancel"), FALSE);
 	} else if (oc.page == OC_CONFIRM) {
 		const char *who = oc.confirm_name ? oc.confirm_name : "";
 		g_autofree char *msg =
@@ -2035,6 +2217,14 @@ void ui_openchat_draw(void)
 				g_strdup_printf(_("Leave %s?"), who) :
 			oc.confirm == CONF_LEAVE_CHAT ?
 				g_strdup_printf(_("Leave room %s?"), who) :
+			oc.confirm == CONF_DELETE_CHAT ?
+				g_strdup_printf(
+					_("Delete room %s? Its messages are removed for everyone."),
+					who) :
+			oc.confirm == CONF_DELETE_SQUARE ?
+				g_strdup_printf(
+					_("Delete %s? The OpenChat and all its rooms are removed for everyone."),
+					who) :
 			oc.confirm == CONF_KICK ?
 				g_strdup_printf(
 					_("Kick %s from this OpenChat?"), who) :

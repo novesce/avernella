@@ -4,6 +4,8 @@
 
 void ui_groups_new(void);
 void ui_groups_members(void);
+/* The friend picker, inviting into an OpenChat room. */
+void ui_groups_invite_openchat(const char *chat);
 void ui_groups_reset(void);
 gboolean ui_groups_active(void);
 gboolean ui_groups_event(SDL_Event *event);

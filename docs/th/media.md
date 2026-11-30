@@ -137,6 +137,12 @@ URL ของภาพคือ `https://stickershop.line-scdn.net/stickershop/v
 
 **การรับ:** `line_sticker_message_asset()` สร้าง URL ของภาพจาก metadata ของข้อความที่ได้รับ
 
+### ชุดสติกเกอร์ฟรี
+
+เปิดลิงก์ชุดสติกเกอร์ (`https://line.me/S/sticker/<id>`, `https://store.line.me/stickershop/product/<id>` หรือ `line://shop/sticker/detail/<id>`) แล้ว Avernella จะถาม LINE เกี่ยวกับชุดนั้นด้วย `stickerProduct` → `line_sticker_product()`: `getProductV2` บน `/TSHOP4` ด้วย `{2: {1: 1 (STICKER), 2: รหัสสินค้า}}` ProductDetail ให้ 11 ชื่อ, 12 ผู้สร้าง, 31 owned, 51 onSale, 54 availableForMyself และ 62 ราคา ชุดที่คุณยังไม่มี กำลังขาย ใช้ได้กับคุณ และราคา `"0"` ถือว่าฟรี worker จะจำไว้ และสั่งได้เฉพาะชุดแบบนี้เท่านั้น
+
+หลังจากคุณยืนยันในกล่องโต้ตอบ `stickerGetFree` → `line_sticker_get_free()` อ่านภูมิภาคของคุณจาก `getProfile` (ฟิลด์ 12) แล้วเรียก `placePurchaseOrderForFreeProduct` บน `/TSHOP4` ด้วย PurchaseOrder แบบเดียวกับที่ `x06.f.i()` ของแอปสร้าง: `{1: "stickershop", 2: รหัสสินค้า, 5: MID ของคุณ, 11: {1: "NLC", 2: "0", 3: "0"}, 12: false, 21: {1: ภาษา, 2: ภูมิภาค}, 31: {}}` ภาษาเป็นไปตาม `util.r0.a()` ของแอป: รหัสภาษาเปล่า (`th`) ยกเว้น `zh_TW`, `zh_CN`, `zh_HK`, ภาษาโปรตุเกสพร้อมประเทศ และ `es_ES` LINE เป็นผู้ตัดสินว่าคำสั่งผ่านหรือไม่ ถ้าถูกปฏิเสธจะแสดงข้อความตามที่ได้รับ จากนั้นแคตตาล็อกสติกเกอร์จะโหลดใหม่ ไม่มีการเสนอชุดที่ต้องจ่ายเงิน ให้ซื้อใน LINE บนโทรศัพท์
+
 ## อีโมจิ LINE
 
 [`emoji.c`](../../src/emoji.c) อีโมจิ LINE (*sticon*) คือรูปเล็ก ๆ ในข้อความ ระบุด้วย **รหัสผลิตภัณฑ์** (เลขฐานสิบหกตัวพิมพ์เล็ก 24 หลัก) และ **รหัสรายการ** (เลขฐานสิบสามหลัก ตั้งแต่ `001`) `line_emoji_id_valid()` ตรวจทั้งสองรูปแบบก่อนนำไปใช้ใน URL

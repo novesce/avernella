@@ -14,6 +14,9 @@ void ui_liff_open_link(const char *url);
 /* Replies to "liffView"; FALSE for other actions. */
 gboolean ui_liff_reply(const char *action, guint tag,
 		       struct json_object *result, const char *error);
+/* Replies to "stickerProduct" and "stickerGetFree"; FALSE for others. */
+gboolean ui_sticker_link_reply(const char *action, guint tag,
+			       struct json_object *result, const char *error);
 /* Requests from the in-app browser; FALSE for other events. */
 gboolean ui_liff_event(const SDL_Event *e);
 /* Closes the in-app browser, for sign-out and exit. */

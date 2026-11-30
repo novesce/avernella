@@ -2344,6 +2344,192 @@ J *line_square_leave(Line *s, const char *square_mid, GError **error)
 	return out;
 }
 
+/* GetSquareChatResponse: 1 SquareChat, 2 your SquareChatMember. */
+static J *fetch_square_chat(Line *s, const char *chat, GError **error)
+{
+	g_autoptr(J) req = obj();
+
+	put_str(req, "1:str", chat);
+	return square_rpc(s, "getSquareChat", req, error);
+}
+
+/*
+ * Room notifications, as the app's df6.b.p() sends them: your whole
+ * SquareChatMember with notificationForMessage changed, and the
+ * NOTIFICATION_MESSAGE (6) attribute.
+ */
+J *line_square_chat_mute(Line *s, const char *chat, gboolean mute,
+			 GError **error)
+{
+	if (!line_square_id(chat, 'm'))
+		return problem(error, "Choose an OpenChat room.");
+	g_autoptr(J) reply = fetch_square_chat(s, chat, error);
+	if (!reply)
+		return NULL;
+	J *member = field(reply, "2");
+	const char *mine = nonempty(member, "1");
+
+	if (!line_square_id(mine, 'p') ||
+	    g_strcmp0(nonempty(member, "2"), chat))
+		return problem(error, "Join this OpenChat room first.");
+	g_autoptr(J) req = obj();
+	J *attrs = array(), *update = obj();
+
+	json_object_array_add(attrs, json_object_new_int(6));
+	put(req, "2:set:i32", attrs);
+	put(req, "3:obj", update);
+	put_str(update, "1:str", mine);
+	put_str(update, "2:str", chat);
+	put_num(update, "3:i64", json_object_get_int64(field(member, "3")));
+	if (field(member, "4"))
+		put_num(update, "4:i32",
+			json_object_get_int(field(member, "4")));
+	put_bool(update, "5:bool", !mute);
+	if (field(member, "6"))
+		put_bool(update, "6:bool",
+			 json_object_get_boolean(field(member, "6")));
+	g_autoptr(J) ack = square_rpc(s, "updateSquareChatMember", req, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+	J *updated = field(ack, "1");
+	J *on = field(updated, "5");
+
+	put_str(out, "id", chat);
+	put_bool(out, "notificationDisabled",
+		 json_object_is_type(on, json_type_boolean) ?
+			 !json_object_get_boolean(on) :
+			 mute);
+	return out;
+}
+
+/* InviteIntoSquareChatRequest: 1 inviteeMids, 2 squareChatMid. */
+J *line_square_invite_chat(Line *s, const char *chat, J *mids, GError **error)
+{
+	if (!line_square_id(chat, 'm') ||
+	    !json_object_is_type(mids, json_type_array) || !length(mids) ||
+	    length(mids) > 20)
+		return problem(error, "Choose up to 20 friends to invite.");
+	g_autoptr(J) req = obj();
+	J *list = array();
+
+	put(req, "1:list:str", list);
+	for (size_t i = 0; i < length(mids); i++)
+		json_object_array_add(list, json_object_get(at(mids, i)));
+	put_str(req, "2:str", chat);
+	g_autoptr(J) ack = square_rpc(s, "inviteIntoSquareChat", req, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+
+	put_str(out, "chat", chat);
+	put_num(out, "invited", (gint64)length(field(ack, "1")));
+	return out;
+}
+
+/*
+ * Admin only. A room other than the OpenChat's default room goes by
+ * deleteSquareChat; the whole OpenChat by deleteSquare. Both need the
+ * current revision, read just before.
+ */
+J *line_square_delete_chat(Line *s, const char *chat, GError **error)
+{
+	if (!line_square_id(chat, 'm'))
+		return problem(error, "Choose an OpenChat room.");
+	g_autoptr(J) reply = fetch_square_chat(s, chat, error);
+	if (!reply)
+		return NULL;
+	J *room = field(reply, "1");
+
+	if (json_object_get_int(field(room, "3")) == 4) /* SQUARE_DEFAULT */
+		return problem(
+			error,
+			"The main room goes only with the whole OpenChat.");
+	g_autoptr(J) req = obj();
+
+	put_str(req, "2:str", chat);
+	put_num(req, "3:i64", json_object_get_int64(field(room, "6")));
+	g_autoptr(J) ack = square_rpc(s, "deleteSquareChat", req, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+
+	put_str(out, "chat", chat);
+	return out;
+}
+
+J *line_square_delete(Line *s, const char *square, GError **error)
+{
+	if (!line_square_id(square, 's'))
+		return problem(error, "Choose an OpenChat.");
+	g_autoptr(J) get = obj();
+
+	put_str(get, "2:str", square);
+	g_autoptr(J) reply = square_rpc(s, "getSquare", get, error);
+	if (!reply)
+		return NULL;
+	if (json_object_get_int(field(field(reply, "2"), "8")) != SQ_ROLE_ADMIN)
+		return problem(error,
+			       "Only the OpenChat's admin can delete it.");
+	g_autoptr(J) req = obj();
+
+	put_str(req, "2:str", square);
+	put_num(req, "3:i64",
+		json_object_get_int64(field(field(reply, "1"), "10")));
+	g_autoptr(J) ack = square_rpc(s, "deleteSquare", req, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+
+	put_str(out, "squareMid", square);
+	return out;
+}
+
+/*
+ * One report, chosen by the user. ReportType: 1 advertising, 2 sexual
+ * harassment, 3 harassment, 4 other, 5 irrelevant content,
+ * 6 impersonation, 7 scam.
+ */
+J *line_square_report(Line *s, const char *square, const char *chat,
+		      const char *message, const char *member, int type,
+		      GError **error)
+{
+	if (type < 1 || type > 7 || !line_square_id(square, 's') ||
+	    (chat && !line_square_id(chat, 'm')) ||
+	    (message && (!chat || !decimal_id(message))) ||
+	    (member && !line_square_id(member, 'p')))
+		return problem(error, "Choose what to report and why.");
+	g_autoptr(J) req = obj();
+	const char *method;
+
+	if (member) {
+		method = "reportSquareMember";
+		put_str(req, "2:str", member);
+		put_num(req, "3:i32", type);
+		if (chat)
+			put_str(req, "5:str", chat);
+	} else if (message) {
+		method = "reportSquareMessage";
+		put_str(req, "2:str", square);
+		put_str(req, "3:str", chat);
+		put_str(req, "4:str", message);
+		put_num(req, "5:i32", type);
+	} else if (chat) {
+		method = "reportSquareChat";
+		put_str(req, "2:str", square);
+		put_str(req, "3:str", chat);
+		put_num(req, "5:i32", type);
+	} else {
+		method = "reportSquare";
+		put_str(req, "2:str", square);
+		put_num(req, "3:i32", type);
+	}
+	g_autoptr(J) ack = square_rpc(s, method, req, error);
+	if (!ack)
+		return NULL;
+	return obj();
+}
+
 J *line_square_leave_chat(Line *s, const char *chat_mid, gint64 member_rev,
 			  GError **error)
 {

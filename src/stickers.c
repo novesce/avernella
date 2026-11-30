@@ -539,6 +539,126 @@ GBytes *line_sticker_sound_fetch(const char *url, GError **e)
 	return data;
 }
 
+/*
+ * The shop language as the app's util.r0.a() gives it: the bare language
+ * code, except zh_TW, zh_CN, zh_HK, pt_XX and es_ES.
+ */
+static char *shop_language(void)
+{
+	char tag[17];
+
+	line_language_tag(tag);
+	const char *country = strchr(tag, '_');
+	g_autofree char *language =
+		g_ascii_strdown(tag, country ? country - tag : -1);
+
+	if (country && (!strcmp(language, "pt") ||
+			(!strcmp(language, "es") && !strcmp(country, "_ES")) ||
+			(!strcmp(language, "zh") &&
+			 (!strcmp(country, "_TW") || !strcmp(country, "_CN") ||
+			  !strcmp(country, "_HK")))))
+		return g_strdup(tag);
+	return g_steal_pointer(&language);
+}
+
+/*
+ * One sticker pack, from a sticker link: getProductV2 with
+ * GetProductRequest {1: productType STICKER (1), 2: productId}.
+ * ProductDetail: 1 id, 11 name, 12 author, 31 owned, 51 onSale,
+ * 54 availableForMyself, 62 price {1 currency, 2 amount, 3 priceString}.
+ */
+J *line_sticker_product(Line *s, const char *id, GError **e)
+{
+	gint64 numeric;
+
+	if (!decimal_id(id, &numeric))
+		return fail(e, "This is not a LINE sticker pack link.");
+	g_autoptr(J) args = obj();
+	J *req = obj();
+
+	json_object_object_add(args, "2:obj", req);
+	putnum(req, "1:i32", 1);
+	putstr(req, "2:str", id);
+	g_autoptr(J) reply = line_rpc(s, "/TSHOP4", "getProductV2", args, e);
+	s->service_code = -1;
+	if (!reply)
+		return NULL;
+	J *detail = field(reply, "1");
+	const char *name = checked_string(detail, "11");
+
+	if (g_strcmp0(checked_string(detail, "1"), id) || !name)
+		return fail(e, "LINE returned an unreadable sticker pack.");
+	gboolean owned = json_object_get_boolean(field(detail, "31"));
+	gboolean free_pack =
+		!owned && json_object_get_boolean(field(detail, "51")) &&
+		json_object_get_boolean(field(detail, "54")) &&
+		!g_strcmp0(checked_string(field(detail, "62"), "2"), "0");
+	J *row = obj();
+	const char *author = checked_string(detail, "12");
+
+	putstr(row, "id", id);
+	putstr(row, "name", name);
+	if (author)
+		putstr(row, "author", author);
+	json_object_object_add(row, "owned", json_object_new_boolean(owned));
+	json_object_object_add(row, "free", json_object_new_boolean(free_pack));
+	return row;
+}
+
+/*
+ * A free pack, as the app's x06.f.i() orders it: PurchaseOrder {1 shopId,
+ * 2 productId, 5 recipientMid (you), 11 price {"NLC", "0", "0"},
+ * 12 enablePointAutoExchange false, 21 locale {language, profile region},
+ * 31 presentAttributes {}}.
+ */
+J *line_sticker_get_free(Line *s, LineStickers *c, const char *id, GError **e)
+{
+	gint64 numeric;
+
+	if (!decimal_id(id, &numeric) || !talk_id(s->mid))
+		return fail(e, "Choose a free sticker pack.");
+	g_autoptr(J) who = obj();
+
+	putnum(who, "1:i32", 8); /* USER_INITIATED */
+	g_autoptr(J) profile = line_rpc(s, "/S4", "getProfile", who, e);
+	const char *region = checked_string(profile, "12");
+
+	if (!profile)
+		return NULL;
+	if (!region || strlen(region) != 2)
+		return fail(e, "LINE did not report your account's region.");
+	g_autoptr(J) args = obj();
+	J *order = obj(), *price = obj(), *locale = obj();
+	g_autofree char *language = shop_language();
+
+	json_object_object_add(args, "2:obj", order);
+	putstr(order, "1:str", "stickershop");
+	putstr(order, "2:str", id);
+	putstr(order, "5:str", s->mid);
+	json_object_object_add(order, "11:obj", price);
+	putstr(price, "1:str", "NLC");
+	putstr(price, "2:str", "0");
+	putstr(price, "3:str", "0");
+	json_object_object_add(order, "12:bool",
+			       json_object_new_boolean(FALSE));
+	json_object_object_add(order, "21:obj", locale);
+	putstr(locale, "1:str", language);
+	putstr(locale, "2:str", region);
+	json_object_object_add(order, "31:map:str:str", obj());
+	g_autoptr(J) reply = line_rpc(
+		s, "/TSHOP4", "placePurchaseOrderForFreeProduct", args, e);
+	s->service_code = -1;
+	if (!reply)
+		return NULL;
+	/* The next catalog read picks up the new pack. */
+	if (c)
+		clear_catalog(c);
+	J *row = obj();
+
+	putstr(row, "id", id);
+	return row;
+}
+
 J *line_sticker_metadata(Line *s, LineStickers *c, const char *product,
 			 const char *id, GError **e)
 {

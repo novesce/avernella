@@ -7,6 +7,8 @@ void ui_openchat_open_info(void);
 void ui_openchat_open_link(const char *url);
 void ui_openchat_open_group_link(const char *url);
 void ui_openchat_avatar_picked(const char *path);
+/* Report a message in the open OpenChat room. */
+void ui_openchat_report_message(const char *chat, const char *id);
 
 gboolean ui_openchat_active(void);
 void ui_openchat_reset(void);

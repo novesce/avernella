@@ -76,6 +76,37 @@ J *line_rpc(Line *s, const char *path, const char *method, J *args,
 		json_object_object_add(page, "3", json_object_new_int(total));
 		return page;
 	}
+	if (!strcmp(method, "getProductV2")) {
+		/* GetProductRequest {1: STICKER, 2: productId} */
+		g_autoptr(J) want = json_tokener_parse("{\"2\":{\"1\":1,"
+						       "\"2\":\"1234\"}}");
+		g_assert_cmpstr(path, ==, "/TSHOP4");
+		g_assert_true(json_object_equal(want, wire));
+		requests++;
+		return json_tokener_parse(
+			"{\"1\":{\"1\":\"1234\",\"11\":\"Free pack\","
+			"\"12\":\"Author\",\"31\":false,\"51\":true,"
+			"\"54\":true,\"62\":{\"1\":\"NLC\",\"2\":\"0\","
+			"\"3\":\"0\"}}}");
+	}
+	if (!strcmp(method, "getProfile")) {
+		g_assert_cmpstr(path, ==, "/S4");
+		return json_tokener_parse("{\"1\":\"" SELF "\",\"12\":\"TH\"}");
+	}
+	if (!strcmp(method, "placePurchaseOrderForFreeProduct")) {
+		/* As x06.f.i() builds it, with the profile region. */
+		g_autoptr(J) want = json_tokener_parse(
+			"{\"2\":{\"1\":\"stickershop\",\"2\":\"1234\",\"5\":\"" SELF
+			"\",\"11\":{\"1\":\"NLC\",\"2\":\"0\",\"3\":\"0\"},"
+			"\"12\":false,\"21\":{\"1\":\"th\",\"2\":\"TH\"},"
+			"\"31\":{}}}");
+		g_assert_cmpstr(path, ==, "/TSHOP4");
+		if (!json_object_equal(want, wire))
+			g_error("Unexpected order: %s",
+				json_object_to_json_string(wire));
+		requests++;
+		return json_tokener_parse("{\"1\":\"order-1\"}");
+	}
 	g_assert_cmpstr(method, ==, "sendMessage");
 	g_assert_cmpstr(path, ==, "/S4");
 	sends++;
@@ -422,8 +453,29 @@ static void sound_stickers(void)
 	g_clear_error(&e);
 }
 
+static void free_pack(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autoptr(LineStickers) cache = line_stickers_new();
+	Line s = { .mid = (char *)SELF, .service_code = -1 };
+
+	reset();
+	g_autoptr(J) product = line_sticker_product(&s, "1234", &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(strfield(product, "name"), ==, "Free pack");
+	g_assert_true(json_object_get_boolean(field(product, "free")));
+	g_autoptr(J) added = line_sticker_get_free(&s, cache, "1234", &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(strfield(added, "id"), ==, "1234");
+	g_assert_null(line_sticker_product(&s, "12x", &error));
+	g_clear_error(&error);
+	g_assert_cmpuint(requests, ==, 2);
+}
+
 int main(int argc, char **argv)
 {
+	/* The free order sends the desktop language, here Thai. */
+	g_setenv("LANGUAGE", "th_TH", TRUE);
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/stickers/catalog", pages);
 	g_test_add_func("/stickers/catalog-transaction", inconsistent);
@@ -432,6 +484,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/stickers/ambiguous-send", ambiguous_send);
 	g_test_add_func("/stickers/received-artwork", receive);
 	g_test_add_func("/stickers/sound", sound_stickers);
+	g_test_add_func("/stickers/free-pack", free_pack);
 	int result = g_test_run();
 
 	g_clear_pointer(&products, json_object_put);

@@ -7,13 +7,14 @@ static const char url[] = "https://example.org/card.png";
 static Json *request;
 static guint request_tag;
 
-void __wrap_ui_rpc(const char *method, Json *params, guint tag)
+gboolean __wrap_ui_rpc(const char *method, Json *params, guint tag)
 {
 	g_assert_cmpstr(method, ==, "flexImage");
 	g_assert_null(request);
 	g_assert_cmpstr(ui_string(params, "url", NULL), ==, url);
 	request = params;
 	request_tag = tag;
+	return TRUE;
 }
 
 static void reply(const char *path, const char *error)

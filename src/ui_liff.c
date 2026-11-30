@@ -35,7 +35,7 @@ static struct {
 	int fd, pidfd;
 	GThread *reader;
 	Uint32 event;
-	guint generation, view_request;
+	guint generation, view_request, sticker_request;
 	unsigned int unavailable;
 	enum browser_backend backend;
 	char *pending;
@@ -302,6 +302,31 @@ static void open_outside(const char *url)
 		ui_status(_("Could not open the link."));
 }
 
+/*
+ * The product ID of a sticker pack link: line.me/S/sticker/<id>,
+ * store.line.me/stickershop/product/<id> or line://shop/sticker/detail/<id>.
+ */
+static char *sticker_link_id(const char *url)
+{
+	static const char *const prefixes[] = {
+		"https://line.me/S/sticker/",
+		"https://store.line.me/stickershop/product/",
+		"line://shop/sticker/detail/",
+	};
+
+	for (guint i = 0; url && i < G_N_ELEMENTS(prefixes); i++) {
+		gsize n = strlen(prefixes[i]), digits = 0;
+
+		if (g_ascii_strncasecmp(url, prefixes[i], n))
+			continue;
+		while (g_ascii_isdigit(url[n + digits]) && digits < 13)
+			digits++;
+		if (digits && strchr("/?#", url[n + digits]))
+			return g_strndup(url + n, digits);
+	}
+	return NULL;
+}
+
 static gboolean is_friend_link(const char *url)
 {
 	return url && (strstr(url, "/ti/p/") ||
@@ -365,6 +390,17 @@ static gboolean route_line_link(const char *url, const char *chat)
 	}
 	if (is_friend_link(url)) {
 		ui_friends_open_link(url);
+		return TRUE;
+	}
+	g_autofree char *sticker = sticker_link_id(url);
+
+	if (sticker) {
+		Json *args = json_object_new_object();
+
+		json_object_object_add(args, "id",
+				       json_object_new_string(sticker));
+		ui_status(_("Checking the sticker pack…"));
+		ui_rpc("stickerProduct", args, ++lb.sticker_request);
 		return TRUE;
 	}
 	g_autofree char *chat_id = chat_deep_link_id(url);
@@ -431,6 +467,70 @@ void ui_open_chat_link(const char *url, const char *chat)
 	if (!g_ascii_strncasecmp(url, "https://", 8) ||
 	    !g_ascii_strncasecmp(url, "http://", 7))
 		open_outside(url);
+}
+
+static gboolean confirm_box(const char *title, const char *message,
+			    const char *yes)
+{
+	const SDL_MessageBoxButtonData buttons[] = {
+		{ SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, _("Cancel") },
+		{ SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, yes },
+	};
+	const SDL_MessageBoxData data = {
+		.flags = SDL_MESSAGEBOX_INFORMATION,
+		.title = title,
+		.message = message,
+		.numbuttons = 2,
+		.buttons = buttons,
+	};
+	int hit = 0;
+
+	return !SDL_ShowMessageBox(&data, &hit) && hit == 1;
+}
+
+/* A sticker pack link: add a free pack after asking, or explain why not. */
+gboolean ui_sticker_link_reply(const char *action, guint tag, Json *result,
+			       const char *error)
+{
+	gboolean product = !strcmp(action, "stickerProduct");
+
+	if (!product && strcmp(action, "stickerGetFree"))
+		return FALSE;
+	if (tag != lb.sticker_request || !ui.connected || ui.logging_out)
+		return TRUE;
+	if (error) {
+		ui_status(error);
+		return TRUE;
+	}
+	if (!product) {
+		ui_status(_("Sticker pack added."));
+		return TRUE;
+	}
+	const char *name = ui_string(result, "name", "");
+	const char *id = ui_string(result, "id", NULL);
+
+	if (json_object_get_boolean(ui_field(result, "owned"))) {
+		ui_status(_("You already have this sticker pack."));
+		return TRUE;
+	}
+	if (!id || !json_object_get_boolean(ui_field(result, "free"))) {
+		ui_status(_(
+			"This sticker pack isn't free. Get it in LINE on your phone."));
+		return TRUE;
+	}
+	g_autofree char *question = g_strdup_printf(
+		_("Add the free sticker pack \"%s\" to your LINE account?"),
+		name);
+
+	ui_status("");
+	if (!confirm_box(_("Free sticker pack"), question, _("Download")))
+		return TRUE;
+	Json *args = json_object_new_object();
+
+	json_object_object_add(args, "id", json_object_new_string(id));
+	ui_status(_("Adding the sticker pack…"));
+	ui_rpc("stickerGetFree", args, ++lb.sticker_request);
+	return TRUE;
 }
 
 gboolean ui_liff_reply(const char *action, guint tag, Json *result,

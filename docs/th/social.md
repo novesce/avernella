@@ -84,6 +84,10 @@ worker จำผลลัพธ์ไว้ (`lookup_result` ช่วงเว�
 
 ## การ์ดโปรไฟล์
 
+การ์ดของบัญชีทางการแสดงจำนวนเพื่อน ผู้ให้บริการ และ LINE ID จาก `line_buddy_detail()`: `getBuddyDetail` บน `/BUDDY4` ด้วย `{4: MID ของบัญชี}` อ่านเมื่อเปิดการ์ด เหมือนไคลเอนต์ BuddyService ของแอป BuddyDetail ให้ 2 memberCount, 12 channelProviderName และ 26 searchId ถ้าขอไม่สำเร็จจะไม่แสดงส่วนนี้
+
+การ์ดของเพื่อนแสดงวันเกิดด้วยเมื่อเพื่อนเปิดเผยไว้ `profile_card()` เรียก `line_friend_birthday()`: `getContactCalendarEvents` บน `/RE4` ด้วย `{1: {1: [{1: MID}], 2: 8 (USER_INITIATED), 3: {0 (BIRTHDAY)}}}` ซึ่งเป็นคำขอเดียวกับที่การซิงก์รายชื่อของแอปใช้ แต่ที่นี่ขอเฉพาะเพื่อนคนที่คุณเปิดการ์ด ContactCalendarEvents ในคำตอบ (ฟิลด์ 3) จับคู่ชนิดเหตุการณ์กับรายการ `{1: id, 2: state, 3: ปี, 4: เดือน, 5: วัน}` ใช้เฉพาะ state 0 (SHOW) ถ้าขอไม่สำเร็จ การ์ดจะแสดงโดยไม่มีวันเกิด
+
 `line_friend_card()` คืนการ์ดของคนคนหนึ่ง จะเป็นเพื่อนหรือไม่ก็ได้: ชื่อ ชื่อที่คุณตั้งให้ รูป ข้อความสถานะ (`TargetProfileDetail` ฟิลด์ 4 ซึ่งฟิลด์ 1 ข้างในคือข้อความ ใน V3 และ `Contact` ฟิลด์ 26 ใน V2) และแฟล็กความสัมพันธ์ worker จำการ์ดที่เปิดไว้ (`remember_card()`) `openProfileChat`, `addProfileFriend` และ `setProfileBlocked` จึงทำกับคนที่ UI แสดงจริงเท่านั้น
 
 ## โปรไฟล์ของคุณเอง
@@ -155,3 +159,17 @@ API ของบัญชีส่วนตัวของ LINE ไม่มี�
 จากปุ่ม **โอเพนแชท** (`#`) บนแถบนำทางหรือแถบด้านข้าง ผู้ใช้สามารถดูโอเพนแชทที่เข้าร่วม ค้นพบโอเพนแชทสาธารณะด้วยคำค้นยอดนิยม (`getPopularKeywords`) และการค้นหา (`searchSquares`) เข้าร่วมด้วยลิงก์ `line://ti/g2/…` หรือ `https://line.me/ti/g2/…` (ทั้งแบบเปิดกว้าง รหัสผ่าน และรออนุมัติ) หรือสร้างโอเพนแชทใหม่ได้ เมื่ออยู่ในห้องโอเพนแชท การพิมพ์ `@` จะเรียก `searchSquareChatMentionables` เพื่อแสดงเมนูแนะนำการกล่าวถึง และไอคอนรายชื่อสมาชิกที่ส่วนหัวจะเปิดหน้าข้อมูลโอเพนแชท แก้ไขโปรไฟล์และรูปเฉพาะโอเพนแชท ดูหรือคัดลอกลิงก์เชิญและ QR โค้ด จัดการห้องย่อย ตั้งค่า อนุมัติ/ปฏิเสธคำขอเข้าร่วม และจัดการสมาชิก (แต่งตั้ง/ปลดผู้ช่วยผู้ดูแล เตะ แบน และลบข้อความสำหรับทุกคน) โดยซิงก์เหตุการณ์แบบเรียลไทม์ผ่าน `fetchMyEvents`
 
 ข้อความในแชทจะขีดเส้นใต้และคลิกลิงก์ `https://`, `http://`, `line://` และ `lineb://` ได้โดยตรง และ `data/avernella.desktop` ลงทะเบียน `x-scheme-handler/line` กับ `x-scheme-handler/lineb` เพื่อส่งลิงก์จากเดสก์ท็อปไปยังหน้าต่างที่เปิดอยู่ผ่านซ็อกเก็ต single-instance (`src/ui_instance.c`) แล้วแยกเส้นทางลิงก์โอเพนแชท (`/ti/g2/`), กลุ่ม (`/ti/g/` ผ่าน `findChatByTicket` / `acceptChatInvitationByTicket`), เพื่อน (`/ti/p/`), แชท (`chatId=`) และ LIFF (`/app/`) ภายในแอป ดูรายละเอียดโปรโตคอลเพิ่มเติมได้ที่ [analysis/openchat.md](../../analysis/openchat.md)
+
+### การกระทำใน OpenChat ที่เพิ่มจาก LINE 26.19
+
+หลักฐาน: [analysis/linejs-gap.md](../../analysis/linejs-gap.md) การเรียก SquareService ไม่มี request sequence
+
+| การกระทำ | เมธอดของ worker | RPC บน `/SQ1` | คำขอ |
+| --- | --- | --- | --- |
+| ปิดเสียงห้องบน LINE | `chatMute` | `getSquareChat` แล้ว `updateSquareChatMember` | `{2: {6 (NOTIFICATION_MESSAGE)}, 3: SquareChatMember ทั้งหมดของคุณโดยเปลี่ยน 5 notificationForMessage}` เหมือนที่ `df6.b.p()` ของแอปสร้าง |
+| เชิญเพื่อนเข้าห้อง | `squareInviteChat` | `inviteIntoSquareChat` | `{1: [MID เพื่อน], 2: MID ห้อง}` ไม่เกิน 20 คน ทุกคนต้องเป็นเพื่อนที่มองเห็น |
+| ลบห้อง (แอดมิน) | `squareDeleteChat` | `getSquareChat` แล้ว `deleteSquareChat` | `{2: MID ห้อง, 3: squareChatRevision}` ปฏิเสธห้องหลัก (type 4, SQUARE_DEFAULT) |
+| ลบ OpenChat (แอดมิน) | `squareDelete` | `getSquare` แล้ว `deleteSquare` | `{2: MID ของ OpenChat, 3: revision}` ปฏิเสธถ้าบทบาทของคุณไม่ใช่ ADMIN (1) |
+| รายงานข้อความ สมาชิก ห้อง หรือ OpenChat | `squareReport` | `reportSquareMessage`, `reportSquareMember`, `reportSquareChat`, `reportSquare` | ReportType 1 โฆษณา, 2 การคุกคามทางเพศ, 3 การคุกคาม, 4 อื่นๆ, 5 เนื้อหาไม่เกี่ยวข้อง, 6 การแอบอ้าง, 7 การหลอกลวง |
+
+worker ทำงานเฉพาะกับห้องในรายการแชต OpenChat ที่เปิดแล้ว ข้อความในห้องที่เปิดอยู่ และเพื่อนในรายชื่อ ใน UI คลิกขวาที่ห้องเพื่อปิดเสียง หน้าข้อมูล OpenChat มี **Invite friends**, **Report OpenChat…** และสำหรับแอดมินมี **Delete room…** กับ **Delete OpenChat…** ที่ต้องยืนยันก่อน หน้าสมาชิกมี **Report…** สำหรับสมาชิกที่เลือก และเมนูข้อความใน OpenChat มี **Report…** การเชิญใช้ตัวเลือกเพื่อนของกลุ่ม (`ui_groups_invite_openchat()`)

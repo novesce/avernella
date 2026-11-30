@@ -1439,11 +1439,11 @@ void ui_conversation_presented(gboolean covered)
 	submit(saved, "markRead", params);
 }
 
-void ui_rpc(const char *name, Json *args, guint tag)
+gboolean ui_rpc(const char *name, Json *args, guint tag)
 {
 	if (!wire.pid || !ui.connected) {
 		json_object_put(args);
-		return;
+		return FALSE;
 	}
 	struct ui_request *saved = g_new0(struct ui_request, 1);
 
@@ -1452,6 +1452,7 @@ void ui_rpc(const char *name, Json *args, guint tag)
 	saved->params = json_object_get(args);
 	saved->tag = tag;
 	submit(saved, name, args);
+	return TRUE;
 }
 
 static void set_string(char **dest, const char *s)
@@ -2766,6 +2767,8 @@ static void handle_reply(guint id, struct ui_request *saved, Json *result,
 		if (!postback_reply(saved->action, saved->tag, result, error) &&
 		    !ui_lists_reply(saved->action, saved->tag, result, error) &&
 		    !ui_liff_reply(saved->action, saved->tag, result, error) &&
+		    !ui_sticker_link_reply(saved->action, saved->tag, result,
+					   error) &&
 		    !mention_popup_reply(saved->action, saved->tag, result,
 					 error) &&
 		    !ui_profile_reply(saved->action, saved->tag, result,

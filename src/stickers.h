@@ -23,3 +23,6 @@ J *line_sticker_metadata(Line *s, LineStickers *stickers,
 J *line_send_sticker(Line *s, LineStickers *stickers, const char *chat,
 		     const char *package_id, const char *sticker_id,
 		     const char *reply_to, gint32 reserved_seq, GError **error);
+J *line_sticker_product(Line *s, const char *id, GError **error);
+J *line_sticker_get_free(Line *s, LineStickers *stickers, const char *id,
+			 GError **error);

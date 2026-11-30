@@ -253,15 +253,29 @@ static gboolean server_chat(const char *chat)
 	return chat && (*chat == 'u' || *chat == 'c') && strlen(chat) == 33;
 }
 
-static void chat_request(const char *method, Json *params)
+/* OpenChat rooms mute on LINE too (updateSquareChatMember). */
+static gboolean server_mute_chat(const char *chat)
+{
+	return server_chat(chat) ||
+	       (chat && *chat == 'm' && strlen(chat) == 33);
+}
+
+/* FALSE, consuming params, when there is no live connection to send on. */
+static gboolean chat_request(const char *method, Json *params)
 {
 	static guint serial;
 
+	if (!ui.connected || ui.offline || panel.pending) {
+		json_object_put(params);
+		return FALSE;
+	}
 	json_object_object_add(params, "chat",
 			       json_object_new_string(panel.chat));
 	panel.pending = 0x20000000u + (++serial & 0x0fffffffu);
-	ui_rpc(method, params, panel.pending);
 	ui.dirty = TRUE;
+	if (!ui_rpc(method, params, panel.pending))
+		panel.pending = 0;
+	return panel.pending != 0;
 }
 
 static void choices(void)
@@ -392,18 +406,19 @@ static void activate(struct choice *c)
 		return;
 	}
 	case MUTE:
-		if (server_chat(panel.chat)) {
+		if (panel.pending)
+			return;
+		if (server_mute_chat(panel.chat)) {
 			Json *p = json_object_new_object();
 
-			if (panel.pending)
-				return;
 			json_object_object_add(
 				p, "muted",
 				json_object_new_boolean(
 					!chat_muted(panel.store, panel.chat,
 						    panel.server_muted)));
-			chat_request("chatMute", p);
-			return;
+			/* Offline, the choice stays on this device. */
+			if (chat_request("chatMute", p))
+				return;
 		}
 		chat_set_muted(panel.store, panel.chat,
 			       !chat_muted(panel.store, panel.chat,
@@ -430,15 +445,14 @@ static void activate(struct choice *c)
 			ui_refilter_chats();
 		}
 		return;
-	case HIDE:
-		if (!panel.pending) {
-			Json *p = json_object_new_object();
+	case HIDE: {
+		Json *p = json_object_new_object();
 
-			json_object_object_add(
-				p, "last", json_object_new_string(panel.last));
-			chat_request("chatHide", p);
-		}
+		json_object_object_add(p, "last",
+				       json_object_new_string(panel.last));
+		chat_request("chatHide", p);
 		return;
+	}
 	case FORGET_CHAT:
 		show(FORGET);
 		return;
@@ -477,7 +491,7 @@ static void accept(void)
 	const char *view = chat_current_view(panel.store);
 
 	if (panel.pane == FORGET) {
-		if (!panel.pending && panel.last) {
+		if (panel.last) {
 			Json *p = json_object_new_object();
 
 			json_object_object_add(

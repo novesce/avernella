@@ -84,6 +84,10 @@ Unblocking also unhides. **Keep Memo** (`openKeepMemo`) opens your own `s->mid` 
 
 ## Profile cards
 
+An official account's card shows its friend count, provider and LINE ID from `line_buddy_detail()`: `getBuddyDetail` on `/BUDDY4` with `{4: account MID}`, read when the card opens, as the app's BuddyService client does. BuddyDetail gives 2 memberCount, 12 channelProviderName and 26 searchId; a failed lookup leaves them out.
+
+A friend's card also carries their birthday when they share it. `profile_card()` asks `line_friend_birthday()`: `getContactCalendarEvents` on `/RE4` with `{1: {1: [{1: MID}], 2: 8 (USER_INITIATED), 3: {0 (BIRTHDAY)}}}`, the same call the app's contact sync makes, here for the one friend whose card you opened. The reply's ContactCalendarEvents (field 3) maps the event type to a list of `{1: id, 2: state, 3: year, 4: month, 5: day}`; only state 0 (SHOW) is used. A failed lookup leaves the card without a birthday.
+
 `line_friend_card()` returns one person's card, friend or not: the name, the name you gave them, the picture, the status message (`TargetProfileDetail` field 4, whose field 1 is the text, in V3; `Contact` field 26 in V2) and the relationship flags. The worker remembers opened cards (`remember_card()`), so `openProfileChat`, `addProfileFriend` and `setProfileBlocked` act only on a person the UI actually showed.
 
 ## Your own profile
@@ -155,3 +159,17 @@ OpenChat uses `SquareService` on `/SQ1` (`src/square.c`, `src/ui_openchat.c`) wi
 From the **OpenChat** (`#`) entry in the navigation bar or sidebar, users can browse joined OpenChats, discover public OpenChats via popular keywords (`getPopularKeywords`) and search (`searchSquares`), join by `line://ti/g2/…` or `https://line.me/ti/g2/…` link (open, passcode, or admin-approval), or create a new OpenChat. Inside an OpenChat room, typing `@` queries `searchSquareChatMentionables` for inline mention autocomplete, and the header **Member List** icon opens OpenChat info, per-OpenChat profile and photo editing, invite link and QR code, sub-chat rooms, settings, join-request approval, and member moderation (co-admin, kick, ban, and admin message deletion). Live updates poll `fetchMyEvents`.
 
 Chat messages highlight and open clickable `https://`, `http://`, `line://`, and `lineb://` links, and `data/avernella.desktop` registers `x-scheme-handler/line` and `x-scheme-handler/lineb` so desktop links forward to the running window over the single-instance socket (`src/ui_instance.c`) and route OpenChat (`/ti/g2/`), group (`/ti/g/` via `findChatByTicket` / `acceptChatInvitationByTicket`), friend (`/ti/p/`), chat (`chatId=`), and LIFF (`/app/`) links in-app. Full protocol notes live in [analysis/openchat.md](../../analysis/openchat.md).
+
+### OpenChat actions added from LINE 26.19
+
+Evidence: [analysis/linejs-gap.md](../../analysis/linejs-gap.md). SquareService calls carry no request sequence.
+
+| Action | Worker method | RPC on `/SQ1` | Request |
+| --- | --- | --- | --- |
+| Mute a room on LINE | `chatMute` | `getSquareChat`, then `updateSquareChatMember` | `{2: {6 (NOTIFICATION_MESSAGE)}, 3: your whole SquareChatMember with 5 notificationForMessage changed}`, as the app's `df6.b.p()` builds it |
+| Invite friends into a room | `squareInviteChat` | `inviteIntoSquareChat` | `{1: [friend MIDs], 2: room MID}`; at most 20, all visible friends |
+| Delete a room (admin) | `squareDeleteChat` | `getSquareChat`, then `deleteSquareChat` | `{2: room MID, 3: squareChatRevision}`; the main room (type 4, SQUARE_DEFAULT) is refused |
+| Delete the OpenChat (admin) | `squareDelete` | `getSquare`, then `deleteSquare` | `{2: OpenChat MID, 3: revision}`; refused unless your role is ADMIN (1) |
+| Report a message, member, room or OpenChat | `squareReport` | `reportSquareMessage`, `reportSquareMember`, `reportSquareChat`, `reportSquare` | ReportType 1 advertising, 2 sexual harassment, 3 harassment, 4 other, 5 unrelated content, 6 impersonation, 7 scam |
+
+The worker acts only on rooms in its chat list, OpenChats it has opened, messages in the open room and friends in its directory. In the UI, right-click a room to mute it. The OpenChat info page has **Invite friends**, **Report OpenChat…** and, for the admin, **Delete room…** and **Delete OpenChat…** behind a confirmation. The members page has **Report…** for the selected member, and an OpenChat message menu has **Report…**. Invitations reuse the group friend picker (`ui_groups_invite_openchat()`).

@@ -42,7 +42,8 @@ static struct {
 	Json *friends, *chosen, *detail, *unavailable, *invitations, *offer;
 	GArray *rows;
 	guint serial, pending;
-	gboolean writing, loaded;
+	/* The picker invites into an OpenChat room instead of a group. */
+	gboolean writing, loaded, openchat;
 	int first, cursor;
 	Rect panel, name_box, filter_box, list, back, primary, more, incoming,
 		refuse;
@@ -238,6 +239,17 @@ void ui_groups_new(void)
 		return;
 	init(CREATE);
 	focus(NAME);
+	friends_page();
+}
+
+void ui_groups_invite_openchat(const char *chat)
+{
+	if (!ui.connected || !chat || chat[0] != 'm' || g.writing)
+		return;
+	init(INVITE);
+	g.chat = g_strdup(chat);
+	g.openchat = TRUE;
+	focus(FILTER);
 	friends_page();
 }
 
@@ -765,7 +777,8 @@ static void primary(void)
 	} else {
 		json_object_object_add(args, "chat",
 				       json_object_new_string(g.chat));
-		rpc("inviteGroup", args, TRUE);
+		rpc(g.openchat ? "squareInviteChat" : "inviteGroup", args,
+		    TRUE);
 	}
 }
 
@@ -781,6 +794,8 @@ static void back(void)
 		switch_to(CREATE);
 	else if (review())
 		switch_to(g.pane == REVIEW_CREATE ? CREATE : INVITE);
+	else if (g.pane == INVITE && g.openchat)
+		close_group();
 	else if (g.pane == INVITE)
 		switch_to(MEMBERS);
 	else
@@ -820,6 +835,7 @@ gboolean ui_groups_reply(const char *method, guint tag, Json *result,
 	if (!management && strcmp(method, "friends") &&
 	    strcmp(method, "groupMembers") && strcmp(method, "createGroup") &&
 	    strcmp(method, "inviteGroup") &&
+	    strcmp(method, "squareInviteChat") &&
 	    strcmp(method, "groupInvitations") && strcmp(method, "joinGroup") &&
 	    strcmp(method, "declineGroup"))
 		return FALSE;
@@ -909,6 +925,9 @@ gboolean ui_groups_reply(const char *method, guint tag, Json *result,
 			json_object_object_add(g.unavailable, id,
 					       json_object_new_boolean(TRUE));
 		}
+	} else if (!strcmp(method, "squareInviteChat")) {
+		close_group();
+		ui_status(_("Invitations sent."));
 	} else if (!strcmp(method, "createGroup")) {
 		close_group();
 		ui_open_conversation(result);

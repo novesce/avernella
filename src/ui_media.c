@@ -2642,7 +2642,8 @@ enum message_action {
 	A_MENTION,
 	A_PLAY_VIDEO,
 	A_PLAY_SOUND,
-	A_DESTROY
+	A_DESTROY,
+	A_REPORT
 };
 
 static gboolean openchat_can_destroy(void)
@@ -2706,6 +2707,9 @@ static int actions(enum message_action *out)
 		out[n++] = A_UNSEND;
 	else if (openchat_can_destroy())
 		out[n++] = A_DESTROY;
+	if (!json_object_get_boolean(ui_field(m.row, "own")) && ui.selected &&
+	    ui.selected[0] == 'm')
+		out[n++] = A_REPORT;
 	return n;
 }
 
@@ -2795,6 +2799,14 @@ static void menu_action(enum message_action a)
 
 		close_overlay();
 		ui_rpc("squareDestroyMessage", p, 0);
+		break;
+	}
+	case A_REPORT: {
+		g_autofree char *chat = g_strdup(m.chat);
+		g_autofree char *id = g_strdup(m.id);
+
+		close_overlay();
+		ui_openchat_report_message(chat, id);
 		break;
 	}
 	}
@@ -5443,7 +5455,7 @@ static int visible_rows(void)
 static void menu_select(int pos)
 {
 	if (m.mode == MENU) {
-		enum message_action rows[12];
+		enum message_action rows[16];
 		int n = actions(rows);
 
 		if (pos >= 0 && pos < n)
@@ -5587,7 +5599,7 @@ static gboolean handle_key(SDL_KeyboardEvent k)
 		} else
 			ui_edit_key(&m.edit, k);
 	} else if (m.mode == MENU || m.mode == REACT) {
-		enum message_action arr[13];
+		enum message_action arr[16];
 		int count = m.mode == MENU ? actions(arr) :
 					     (int)G_N_ELEMENTS(reaction_names);
 		if (code == SDLK_UP || code == SDLK_DOWN) {
@@ -6826,8 +6838,9 @@ void ui_media_overlay(void)
 					       _("Mention sender"),
 					       _("Play video"),
 					       _("Play sound"),
-					       _("Delete for everyone") };
-		enum message_action arr[13];
+					       _("Delete for everyone"),
+					       _("Report…") };
+		enum message_action arr[16];
 		int count = m.mode == MENU ? actions(arr) :
 					     (int)G_N_ELEMENTS(reaction_labels);
 		int width = MIN(ui.width - 16, 220), height = count * 34 + 16;
