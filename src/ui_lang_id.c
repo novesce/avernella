@@ -1005,6 +1005,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "Paket stiker gratis" },
 	{ "Download", "Unduh" },
 	{ "Adding the sticker pack…", "Menambahkan paket stiker…" },
+	{ "Thread", "Utas" },
+	{ "Loading the thread…", "Memuat utas…" },
+	{ "Older replies", "Balasan lebih lama" },
+	{ "No replies yet.", "Belum ada balasan." },
+	{ "This thread is closed.", "Utas ini sudah ditutup." },
+	{ "Reply in thread…", "Balas di utas…" },
+	{ "Unfollow", "Berhenti ikuti" },
+	{ "Follow", "Ikuti" },
+	{ "Reply in thread", "Balas di utas" },
 };
 
 const struct ui_lang_table ui_lang_id = {

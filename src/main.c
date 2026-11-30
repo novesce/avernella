@@ -68,6 +68,8 @@ struct line_worker {
 	LineStickers *stickers;
 	/* Sticker packs getProductV2 reported as free, by product ID. */
 	J *free_stickers;
+	/* OpenChat threads seen, thread MID to room MID, and their cursors. */
+	J *square_threads, *thread_tokens;
 	int dir, timer, renewal_timer, credentials_fd;
 	gboolean ready, latest_history, foreground;
 	gboolean offline, verify_on_reconnect, online_chats, archived_page;
@@ -248,6 +250,8 @@ static void clear_view(struct line_worker *w)
 	g_clear_pointer(&w->recommendations, json_object_put);
 	g_clear_pointer(&w->cards, json_object_put);
 	g_clear_pointer(&w->free_stickers, json_object_put);
+	g_clear_pointer(&w->square_threads, json_object_put);
+	g_clear_pointer(&w->thread_tokens, json_object_put);
 	g_clear_pointer(&w->requests, json_object_put);
 	g_clear_pointer(&w->opened_chats, json_object_put);
 	g_clear_pointer(&w->invited_groups, json_object_put);
@@ -1132,6 +1136,34 @@ static void remember_square_raw(struct line_worker *w, J *result)
 	json_object_object_del(result, "rawChat");
 }
 
+static J *ensure(J **slot);
+
+static void put_more(J *row, gboolean more)
+{
+	json_object_object_add(row, "more", json_object_new_boolean(more));
+}
+
+static void remember_thread(struct line_worker *w, const char *chat,
+			    const char *thread)
+{
+	if (!line_square_thread_id(thread) || !line_is_square_chat(chat))
+		return;
+	ensure(&w->square_threads);
+	json_object_object_add(w->square_threads, thread,
+			       json_object_new_string(chat));
+}
+
+/* History rows name the threads the UI may open. */
+static void remember_threads(struct line_worker *w, const char *chat, J *rows)
+{
+	for (size_t i = 0; json_object_is_type(rows, json_type_array) &&
+			   i < json_object_array_length(rows);
+	     i++)
+		remember_thread(w, chat,
+				strfield(json_object_array_get_idx(rows, i),
+					 "threadMid"));
+}
+
 static J *recent_history(struct line_worker *w, const char *chat, J **raw,
 			 GError **error)
 {
@@ -1142,6 +1174,7 @@ static J *recent_history(struct line_worker *w, const char *chat, J **raw,
 					      my_square_member_id(w, chat),
 					      NULL, raw, &next, &more, error);
 
+		remember_threads(w, chat, rows);
 		if (rows) {
 			if (next)
 				g_hash_table_replace(w->square_history_tokens,
@@ -1183,6 +1216,7 @@ static J *previous_history(struct line_worker *w, const char *chat, J *boundary,
 					      my_square_member_id(w, chat),
 					      token, raw, &next, more, error);
 
+		remember_threads(w, chat, rows);
 		if (rows) {
 			if (next)
 				g_hash_table_replace(w->square_history_tokens,
@@ -3158,6 +3192,83 @@ static J *square_dispatch(struct line_worker *w, const char *method, J *params,
 				"Reconnect to LINE to complete this action.");
 		return line_square_report(s, smid, chat, id, member,
 					  json_object_get_int(reason), error);
+	}
+	if (!strcmp(method, "squareThreadMid")) {
+		const char *id = strfield(params, "id");
+
+		if (!known_chat || g_strcmp0(chat, w->history_chat) || !id ||
+		    !field(w->messages, id))
+			return problem(error,
+				       "Select a message in this OpenChat.");
+		J *res = line_square_thread_mid(s, chat, id, error);
+
+		if (res)
+			remember_thread(w, chat, strfield(res, "thread"));
+		return res;
+	}
+	const char *thread = strfield(params, "thread");
+	gboolean known_thread =
+		known_chat && thread &&
+		!g_strcmp0(strfield(w->square_threads, thread), chat);
+
+	if (!strcmp(method, "squareThread")) {
+		gboolean older =
+			json_object_get_boolean(field(params, "older"));
+		const char *token = older ? strfield(w->thread_tokens, thread) :
+					    NULL;
+
+		if (!known_thread)
+			return problem(error, "Open this thread again.");
+		if (older && !token)
+			return problem(error, "There are no older replies.");
+		g_autofree char *cursor = g_strdup(token);
+		J *res = line_square_thread(s, chat, thread,
+					    my_square_member_id(w, chat),
+					    cursor, NULL, error);
+
+		if (!res)
+			return NULL;
+		ensure(&w->thread_tokens);
+		if (strfield(res, "next"))
+			json_object_object_add(
+				w->thread_tokens, thread,
+				json_object_new_string(strfield(res, "next")));
+		else
+			json_object_object_del(w->thread_tokens, thread);
+		json_object_object_del(res, "next");
+		put_more(res, field(w->thread_tokens, thread) != NULL);
+		if (!older) {
+			/* The app marks the room's threads read on opening. */
+			g_autoptr(GError) ignored = NULL;
+			g_autoptr(J) ack =
+				line_square_threads_read(s, chat, &ignored);
+		}
+		return res;
+	}
+	if (!strcmp(method, "squareThreadSend")) {
+		if (!known_thread)
+			return problem(error, "Open this thread again.");
+		if (w->offline)
+			return problem(
+				error,
+				"Reconnect to LINE to complete this action.");
+		gint32 seq = reserve_sequence(w, error);
+
+		return seq ? line_square_thread_send(
+				     s, chat, thread,
+				     my_square_member_id(w, chat),
+				     strfield(params, "text"), seq, error) :
+			     NULL;
+	}
+	if (!strcmp(method, "squareThreadFollow")) {
+		J *follow = field(params, "follow");
+
+		if (!known_thread ||
+		    !json_object_is_type(follow, json_type_boolean))
+			return problem(error, "Open this thread again.");
+		return line_square_thread_follow(
+			s, chat, thread, json_object_get_boolean(follow),
+			error);
 	}
 	return NULL;
 }

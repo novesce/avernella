@@ -1020,6 +1020,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "Бесплатный набор стикеров" },
 	{ "Download", "Скачать" },
 	{ "Adding the sticker pack…", "Добавление набора стикеров…" },
+	{ "Thread", "Ветка" },
+	{ "Loading the thread…", "Загрузка ветки…" },
+	{ "Older replies", "Более ранние ответы" },
+	{ "No replies yet.", "Ответов пока нет." },
+	{ "This thread is closed.", "Эта ветка закрыта." },
+	{ "Reply in thread…", "Ответить в ветке…" },
+	{ "Unfollow", "Не отслеживать" },
+	{ "Follow", "Отслеживать" },
+	{ "Reply in thread", "Ответить в ветке" },
 };
 
 const struct ui_lang_table ui_lang_ru = {

@@ -959,6 +959,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "免費貼圖" },
 	{ "Download", "下載" },
 	{ "Adding the sticker pack…", "正在新增貼圖…" },
+	{ "Thread", "討論串" },
+	{ "Loading the thread…", "正在載入討論串…" },
+	{ "Older replies", "較早的回覆" },
+	{ "No replies yet.", "還沒有回覆。" },
+	{ "This thread is closed.", "此討論串已關閉。" },
+	{ "Reply in thread…", "在討論串中回覆…" },
+	{ "Unfollow", "取消追蹤" },
+	{ "Follow", "追蹤" },
+	{ "Reply in thread", "在討論串中回覆" },
 };
 
 const struct ui_lang_table ui_lang_zh_hant = {

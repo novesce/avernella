@@ -963,6 +963,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "免费贴图" },
 	{ "Download", "下载" },
 	{ "Adding the sticker pack…", "正在添加贴图…" },
+	{ "Thread", "话题" },
+	{ "Loading the thread…", "正在加载话题…" },
+	{ "Older replies", "更早的回复" },
+	{ "No replies yet.", "还没有回复。" },
+	{ "This thread is closed.", "此话题已关闭。" },
+	{ "Reply in thread…", "在话题中回复…" },
+	{ "Unfollow", "取消关注" },
+	{ "Follow", "关注" },
+	{ "Reply in thread", "在话题中回复" },
 };
 
 const struct ui_lang_table ui_lang_zh_hans = {

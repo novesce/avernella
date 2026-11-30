@@ -962,6 +962,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "ชุดสติกเกอร์ฟรี" },
 	{ "Download", "ดาวน์โหลด" },
 	{ "Adding the sticker pack…", "กำลังเพิ่มชุดสติกเกอร์…" },
+	{ "Thread", "เธรด" },
+	{ "Loading the thread…", "กำลังโหลดเธรด…" },
+	{ "Older replies", "คำตอบก่อนหน้า" },
+	{ "No replies yet.", "ยังไม่มีคำตอบ" },
+	{ "This thread is closed.", "เธรดนี้ปิดแล้ว" },
+	{ "Reply in thread…", "ตอบในเธรด…" },
+	{ "Unfollow", "เลิกติดตาม" },
+	{ "Follow", "ติดตาม" },
+	{ "Reply in thread", "ตอบในเธรด" },
 };
 
 const struct ui_lang_table ui_lang_th = {

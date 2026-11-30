@@ -1021,6 +1021,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "無料スタンプ" },
 	{ "Download", "ダウンロード" },
 	{ "Adding the sticker pack…", "スタンプを追加中…" },
+	{ "Thread", "スレッド" },
+	{ "Loading the thread…", "スレッドを読み込み中…" },
+	{ "Older replies", "以前の返信" },
+	{ "No replies yet.", "まだ返信はありません。" },
+	{ "This thread is closed.", "このスレッドは終了しています。" },
+	{ "Reply in thread…", "スレッドに返信…" },
+	{ "Unfollow", "フォロー解除" },
+	{ "Follow", "フォロー" },
+	{ "Reply in thread", "スレッドで返信" },
 };
 
 const struct ui_lang_table ui_lang_ja = {

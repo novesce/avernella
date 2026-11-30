@@ -22,7 +22,8 @@ enum oc_page {
 	OC_SETTINGS,
 	OC_ROOMS,
 	OC_CONFIRM,
-	OC_REPORT
+	OC_REPORT,
+	OC_THREAD
 };
 
 enum oc_confirm_kind {
@@ -50,6 +51,10 @@ static struct {
 	char *confirm_member, *confirm_name;
 	/* What a report is about: a message, a member, or neither. */
 	char *report_id, *report_member;
+	/* The open reply thread: its MID, and root plus replies. */
+	char *thread;
+	Json *thread_data;
+	gboolean thread_bottom;
 	char *invite_url, *member_cursor, *search_cursor;
 	QRcode *qr;
 	Json *detail, *preview, *group_preview, *categories, *members,
@@ -114,7 +119,7 @@ static gboolean has_editor(void)
 	return oc.page == OC_DISCOVER || oc.page == OC_JOIN ||
 	       oc.page == OC_CREATE || oc.page == OC_MEMBERS ||
 	       oc.page == OC_MY_PROFILE || oc.page == OC_SETTINGS ||
-	       oc.page == OC_ROOMS;
+	       oc.page == OC_ROOMS || oc.page == OC_THREAD;
 }
 
 static int editor_count(void)
@@ -127,6 +132,7 @@ static int editor_count(void)
 	case OC_CREATE:
 		return oc.join_method == 0 ? 4 : 5;
 	case OC_MEMBERS:
+	case OC_THREAD:
 		return 1;
 	case OC_MY_PROFILE:
 		return 2;
@@ -187,6 +193,8 @@ void ui_openchat_reset(void)
 	ui.dirty = TRUE;
 	g_clear_pointer(&oc.report_id, g_free);
 	g_clear_pointer(&oc.report_member, g_free);
+	g_clear_pointer(&oc.thread, g_free);
+	g_clear_pointer(&oc.thread_data, json_object_put);
 }
 
 gboolean ui_openchat_active(void)
@@ -210,6 +218,27 @@ static void rpc(const char *method, Json *params)
 	oc.pending = 0x40000000u | oc.serial;
 	set_str(&oc.notice, NULL);
 	ui_rpc(method, params ? params : json_object_new_object(), oc.pending);
+}
+
+static Json *thread_params(void)
+{
+	Json *p = json_object_new_object();
+
+	json_object_object_add(p, "chat", json_object_new_string(oc.chat));
+	json_object_object_add(p, "thread", json_object_new_string(oc.thread));
+	return p;
+}
+
+static void load_thread(gboolean older)
+{
+	if (!oc.chat || !oc.thread)
+		return;
+	Json *p = thread_params();
+
+	if (older)
+		json_object_object_add(p, "older",
+				       json_object_new_boolean(TRUE));
+	rpc("squareThread", p);
 }
 
 static void ensure_editors(void)
@@ -418,6 +447,11 @@ static size_t list_count(void)
 			       0;
 	if (oc.page == OC_MEMBERS)
 		return oc.members ? json_object_array_length(oc.members) : 0;
+	if (oc.page == OC_THREAD) {
+		Json *list = ui_field(oc.thread_data, "messages");
+
+		return list ? json_object_array_length(list) : 0;
+	}
 	if (oc.page == OC_REQUESTS)
 		return oc.requests ? json_object_array_length(oc.requests) : 0;
 	if (oc.page == OC_ROOMS) {
@@ -442,6 +476,18 @@ static void submit_primary(void)
 {
 	if (oc.pending)
 		return;
+	if (oc.page == OC_THREAD) {
+		g_autofree char *text =
+			g_strdup(oc.ed[0].value ? oc.ed[0].value->str : "");
+
+		if (!oc.thread || !*g_strstrip(text))
+			return;
+		Json *p = thread_params();
+
+		json_object_object_add(p, "text", json_object_new_string(text));
+		rpc("squareThreadSend", p);
+		return;
+	}
 	if (oc.page == OC_DISCOVER) {
 		if (oc.cursor >= 0 && oc.search_results &&
 		    (size_t)oc.cursor <
@@ -926,6 +972,41 @@ gboolean ui_openchat_reply(const char *method, guint tag, Json *result,
 	} else if (!strcmp(method, "squareApproveMember") ||
 		   !strcmp(method, "squareRejectMember")) {
 		load_requests();
+	} else if (!strcmp(method, "squareThreadMid")) {
+		set_str(&oc.thread, ui_string(result, "thread", NULL));
+		load_thread(FALSE);
+	} else if (!strcmp(method, "squareThread")) {
+		Json *list = ui_field(oc.thread_data, "messages");
+		Json *older = ui_field(result, "messages");
+
+		if (!ui_field(result, "root") && list && older &&
+		    json_object_is_type(older, json_type_array)) {
+			/* An older page goes before what is shown. */
+			for (size_t i = 0; i < json_object_array_length(list);
+			     i++)
+				json_object_array_add(
+					older,
+					json_object_get(
+						json_object_array_get_idx(list,
+									  i)));
+			json_object_object_add(oc.thread_data, "messages",
+					       json_object_get(older));
+			json_object_object_add(
+				oc.thread_data, "more",
+				json_object_get(ui_field(result, "more")));
+		} else {
+			json_object_put(oc.thread_data);
+			oc.thread_data = json_object_get(result);
+			oc.thread_bottom = TRUE;
+		}
+	} else if (!strcmp(method, "squareThreadSend")) {
+		set_ed(&oc.ed[0], "");
+		load_thread(FALSE);
+	} else if (!strcmp(method, "squareThreadFollow")) {
+		if (oc.thread_data)
+			json_object_object_add(
+				oc.thread_data, "following",
+				json_object_get(ui_field(result, "following")));
 	} else if (!strcmp(method, "squareReport")) {
 		enum oc_page back = oc.return_page;
 
@@ -1004,6 +1085,34 @@ void ui_openchat_report_message(const char *chat, const char *id)
 	set_str(&oc.square_mid, smid);
 	open_report(id, NULL);
 	oc.return_page = OC_CLOSED;
+}
+
+/*
+ * Reply in a thread on a message of the open OpenChat room. A message that
+ * already has a thread names it; otherwise LINE gives its thread MID.
+ */
+void ui_openchat_open_thread(const char *chat, const char *message,
+			     const char *thread)
+{
+	if (!ui.connected || !chat || chat[0] != 'm' ||
+	    g_strcmp0(chat, ui.selected) || (!message && !thread))
+		return;
+	ui_openchat_reset();
+	set_str(&oc.chat, chat);
+	set_str(&oc.square_mid,
+		ui_string(ui_selected_chat(), "squareMid", NULL));
+	enter_page(OC_THREAD);
+	set_ed(&oc.ed[0], "");
+	if (thread) {
+		set_str(&oc.thread, thread);
+		load_thread(FALSE);
+		return;
+	}
+	Json *p = json_object_new_object();
+
+	json_object_object_add(p, "chat", json_object_new_string(chat));
+	json_object_object_add(p, "id", json_object_new_string(message));
+	rpc("squareThreadMid", p);
 }
 
 static void open_profile_editor(void)
@@ -1326,6 +1435,22 @@ gboolean ui_openchat_event(SDL_Event *e)
 			load_info(it->square_mid, it->chat_mid);
 			return TRUE;
 		}
+		if (oc.page == OC_THREAD) {
+			if (!oc.pending && oc.thread_data &&
+			    hit(oc.extra[0], x, y)) {
+				Json *p = thread_params();
+
+				json_object_object_add(
+					p, "follow",
+					json_object_new_boolean(
+						!json_object_get_boolean(
+							ui_field(oc.thread_data,
+								 "following"))));
+				rpc("squareThreadFollow", p);
+			} else if (!oc.pending && hit(oc.extra[1], x, y))
+				load_thread(TRUE);
+			return TRUE;
+		}
 		if (oc.page == OC_REPORT) {
 			for (int i = 0; i < (int)G_N_ELEMENTS(oc.reasons); i++)
 				if (!oc.pending && hit(oc.reasons[i], x, y)) {
@@ -1488,6 +1613,7 @@ void ui_openchat_draw(void)
 			    oc.page == OC_ROOMS	   ? _("OpenChat rooms") :
 			    oc.page == OC_CONFIRM  ? _("Confirm action") :
 			    oc.page == OC_REPORT   ? _("Report") :
+			    oc.page == OC_THREAD   ? _("Thread") :
 						     _("OpenChat");
 
 	ui_draw_label(title, (Rect){ x + 20, y + 16, w - 72, 32 }, 20, 700,
@@ -2190,6 +2316,97 @@ void ui_openchat_draw(void)
 		if (oc.cursor >= 0 && (size_t)oc.cursor < n) {
 			oc.extra[0] = (Rect){ x + w - 150, bottom, 130, 36 };
 			ui_draw_button(oc.extra[0], _("Join room"), TRUE);
+		}
+	} else if (oc.page == OC_THREAD) {
+		Json *root = ui_field(oc.thread_data, "root");
+		gboolean closed =
+			json_object_get_boolean(
+				ui_field(oc.thread_data, "deleted")) ||
+			(json_object_get_int64(
+				 ui_field(oc.thread_data, "readOnlyAt")) > 0 &&
+			 json_object_get_int64(
+				 ui_field(oc.thread_data, "readOnlyAt")) <=
+				 g_get_real_time() / 1000);
+
+		if (root) {
+			Rect card = { cx, cy, cw, 64 };
+
+			ui_draw_rounded(card, 8, UI_PANEL);
+			ui_draw_label(ui_string(root, "from", ""),
+				      (Rect){ card.x + 12, card.y + 8,
+					      card.w - 24, 20 },
+				      13, 700, UI_HEADING, FALSE);
+			ui_draw_label(ui_string(root, "text", ""),
+				      (Rect){ card.x + 12, card.y + 30,
+					      card.w - 24, 24 },
+				      14, 450, UI_BODY, FALSE);
+			cy += 74;
+		} else if (oc.pending) {
+			ui_draw_label(_("Loading the thread…"),
+				      (Rect){ cx, cy, cw, 24 }, 15, 500,
+				      UI_MUTED, FALSE);
+			cy += 34;
+		}
+		if (json_object_get_boolean(ui_field(oc.thread_data, "more"))) {
+			oc.extra[1] = (Rect){ cx, cy, 150, 30 };
+			ui_draw_button(oc.extra[1], _("Older replies"), FALSE);
+			cy += 38;
+		}
+		oc.list = (Rect){ cx, cy, cw, MAX(60, bottom - cy - 92) };
+		ui_draw_rounded(oc.list, 8, UI_PANEL);
+		Json *list = ui_field(oc.thread_data, "messages");
+		size_t n = list_count();
+		int rows = visible_rows();
+
+		if (oc.thread_bottom) {
+			oc.offset = MAX(0, (int)n - rows);
+			oc.thread_bottom = FALSE;
+		}
+		if (!n && oc.thread_data)
+			ui_draw_label(_("No replies yet."),
+				      (Rect){ oc.list.x + 14, oc.list.y + 14,
+					      oc.list.w - 28, 24 },
+				      14, 450, UI_MUTED, FALSE);
+		for (int i = 0; i < rows && (size_t)(oc.offset + i) < n; i++) {
+			Json *m =
+				json_object_array_get_idx(list, oc.offset + i);
+			Rect r = { oc.list.x + 6,
+				   oc.list.y + 4 + i * row_height(),
+				   oc.list.w - 12, row_height() - 4 };
+
+			ui_draw_label(ui_string(m, "from", ""),
+				      (Rect){ r.x + 6, r.y + 2, r.w - 12, 18 },
+				      12, 700, UI_HEADING, FALSE);
+			ui_draw_label(ui_string(m, "text", ""),
+				      (Rect){ r.x + 6, r.y + 20, r.w - 12, 22 },
+				      14, 450, UI_BODY, FALSE);
+		}
+		int ey = oc.list.y + oc.list.h + 10;
+
+		if (closed) {
+			ui_draw_label(_("This thread is closed."),
+				      (Rect){ cx, ey + 8, cw, 22 }, 14, 500,
+				      UI_MUTED, FALSE);
+		} else {
+			oc.ed_rect[0] = (Rect){ cx, ey, cw - 96, 36 };
+			ui_draw_edit(&oc.ed[0], oc.ed_rect[0],
+				     oc.field_focus == 0,
+				     _("Reply in thread…"));
+			oc.primary = (Rect){ cx + cw - 88, ey, 88, 36 };
+			ui_draw_button(oc.primary,
+				       oc.pending ? _("Working…") : _("Send"),
+				       TRUE);
+		}
+		oc.secondary = (Rect){ cx, bottom, 110, 36 };
+		ui_draw_button(oc.secondary, _("Close"), FALSE);
+		if (oc.thread_data) {
+			gboolean following = json_object_get_boolean(
+				ui_field(oc.thread_data, "following"));
+
+			oc.extra[0] = (Rect){ x + w - 150, bottom, 130, 36 };
+			ui_draw_button(oc.extra[0],
+				       following ? _("Unfollow") : _("Follow"),
+				       FALSE);
 		}
 	} else if (oc.page == OC_REPORT) {
 		ui_draw_label(oc.report_id ?

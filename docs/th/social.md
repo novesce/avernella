@@ -173,3 +173,11 @@ API ของบัญชีส่วนตัวของ LINE ไม่มี�
 | รายงานข้อความ สมาชิก ห้อง หรือ OpenChat | `squareReport` | `reportSquareMessage`, `reportSquareMember`, `reportSquareChat`, `reportSquare` | ReportType 1 โฆษณา, 2 การคุกคามทางเพศ, 3 การคุกคาม, 4 อื่นๆ, 5 เนื้อหาไม่เกี่ยวข้อง, 6 การแอบอ้าง, 7 การหลอกลวง |
 
 worker ทำงานเฉพาะกับห้องในรายการแชต OpenChat ที่เปิดแล้ว ข้อความในห้องที่เปิดอยู่ และเพื่อนในรายชื่อ ใน UI คลิกขวาที่ห้องเพื่อปิดเสียง หน้าข้อมูล OpenChat มี **Invite friends**, **Report OpenChat…** และสำหรับแอดมินมี **Delete room…** กับ **Delete OpenChat…** ที่ต้องยืนยันก่อน หน้าสมาชิกมี **Report…** สำหรับสมาชิกที่เลือก และเมนูข้อความใน OpenChat มี **Report…** การเชิญใช้ตัวเลือกเพื่อนของกลุ่ม (`ui_groups_invite_openchat()`)
+
+### เธรดตอบกลับใน OpenChat
+
+SquareMessage ของข้อความมี `threadInfo` (ฟิลด์ 6: `1 chatThreadMid`, `2 threadRoot`) `format_square_message()` ใส่ `threadMid` ในแถวประวัติที่เป็นข้อความต้นเธรด และ worker จำเธรดเหล่านั้นของห้องไว้ (`remember_threads()`) ในห้อง OpenChat เมนูข้อความมี **Reply in thread** สำหรับข้อความที่ยังไม่มีเธรด `squareThreadMid` เรียก `getSquareThreadMid` `{1: MID ห้อง, 2: รหัสข้อความ}` เพื่อขอเธรด ข้อความต้องอยู่ในห้องที่เปิดอยู่
+
+`squareThread` → `line_square_thread()` อ่านเธรดแบบเดียวกับ `SquareRemoteDataSourceImpl` ของแอป: `getSquareThread` `{1: threadMid, 2: includeRootMessage true}` สำหรับตัวเธรด (state 1 ALIVE, 2 DELETED; `readOnlyAt`) สมาชิกภาพของคุณในเธรด (1 JOINED = ติดตาม) และข้อความต้นเธรด จากนั้นอ่านคำตอบด้วยคำขอ `fetchSquareChatEvents` ของห้องโดยเพิ่ม `9: threadMid` หน้าที่เก่ากว่าใช้ continuation token ที่ worker เก็บไว้ต่อเธรด การเปิดเธรดยังส่ง `markThreadsAsRead` `{1: MID ห้อง}` ด้วย `squareThreadSend` ส่งคำตอบแบบข้อความด้วย `sendSquareThreadMessage` `{1: reqSeq, 2: MID ห้อง, 3: threadMid, 4: SquareMessage {1: Message, 3: fromType SQUARE (3)}}` โดยใช้ `reserve_sequence()` ใหม่ `squareThreadFollow` เรียก `joinSquareThread` หรือ `leaveSquareThread` `{1: MID ห้อง, 2: threadMid}` worker รับเฉพาะเธรดที่เห็นแล้วในห้องนั้น
+
+หน้าเธรดแสดงข้อความต้นเธรด คำตอบ (เก่าสุดอยู่บน และเห็นอันล่าสุด) **Older replies** ช่องตอบ และ **Follow** / **Unfollow** เธรดที่ถูกลบหรือเลย `readOnlyAt` แล้วตอบไม่ได้ คำตอบเป็นข้อความเท่านั้น และหน้านี้ไม่อัปเดตเอง ให้เปิดใหม่เพื่อดูคำตอบใหม่

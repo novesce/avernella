@@ -169,6 +169,13 @@ gboolean line_square_id(const char *id, char type)
 	return TRUE;
 }
 
+/* A thread MID: a lowercase letter and 32 hex digits, like other MIDs. */
+gboolean line_square_thread_id(const char *id)
+{
+	return id && g_ascii_islower(id[0]) && strlen(id) == 33 &&
+	       line_square_id(id, id[0]);
+}
+
 gboolean line_is_square_chat(const char *id)
 {
 	return line_square_id(id, 'm');
@@ -1109,6 +1116,13 @@ static J *format_square_message(Line *s, J *sq_msg, const char *sender_name,
 	put_num(row, "time", json_object_get_int64(field(msg, "5")));
 	if (raw_msg_out)
 		*raw_msg_out = msg;
+	/* SquareMessageThreadInfo: 1 chatThreadMid, 2 threadRoot. */
+	J *thread = field(sq_msg, "6");
+	const char *thread_mid = nonempty(thread, "1");
+
+	if (line_square_thread_id(thread_mid) &&
+	    json_object_get_boolean(field(thread, "2")))
+		put_str(row, "threadMid", thread_mid);
 	return row;
 }
 
@@ -1271,12 +1285,14 @@ J *line_square_member_card(Line *s, const char *member_mid, GError **error)
 	return row;
 }
 
-J *line_square_history(Line *s, const char *chat, const char *my_member_id,
-		       const char *continuation, J **raw_out,
-		       char **next_token_out, gboolean *more_out,
-		       GError **error)
+/* A room's messages, or with thread set, one thread's (field 9, threadMid). */
+static J *square_events(Line *s, const char *chat, const char *thread,
+			const char *my_member_id, const char *continuation,
+			J **raw_out, char **next_token_out, gboolean *more_out,
+			GError **error)
 {
-	if (!line_square_id(chat, 'm'))
+	if (!line_square_id(chat, 'm') ||
+	    (thread && !line_square_thread_id(thread)))
 		return problem(error, "Choose an OpenChat conversation.");
 	g_autoptr(J) req = obj();
 
@@ -1284,6 +1300,8 @@ J *line_square_history(Line *s, const char *chat, const char *my_member_id,
 
 	put_num(req, "1:i64", 0);
 	put_str(req, "2:str", chat);
+	if (thread)
+		put_str(req, "9:str", thread);
 	put_str(req, "3:str", older ? continuation : "");
 	put_num(req, "4:i32", SQUARE_HISTORY_LIMIT);
 	/*
@@ -1419,6 +1437,190 @@ J *line_square_history(Line *s, const char *chat, const char *my_member_id,
 	if (raw_out)
 		*raw_out = g_steal_pointer(&raw);
 	return g_steal_pointer(&rows);
+}
+
+J *line_square_history(Line *s, const char *chat, const char *my_member_id,
+		       const char *continuation, J **raw_out,
+		       char **next_token_out, gboolean *more_out,
+		       GError **error)
+{
+	return square_events(s, chat, NULL, my_member_id, continuation, raw_out,
+			     next_token_out, more_out, error);
+}
+
+/*
+ * A reply thread, as the app's SquareRemoteDataSourceImpl reads it:
+ * getSquareThread {1: threadMid, 2: includeRootMessage} for the thread,
+ * your membership and the root message, then the thread's messages with
+ * fetchSquareChatEvents and threadMid (9).
+ */
+J *line_square_thread(Line *s, const char *chat, const char *thread,
+		      const char *my_member_id, const char *continuation,
+		      J **raw_out, GError **error)
+{
+	if (!line_square_id(chat, 'm') || !line_square_thread_id(thread))
+		return problem(error, "Choose a thread in this OpenChat.");
+	J *out = obj();
+
+	if (!continuation || !*continuation) {
+		g_autoptr(J) req = obj();
+
+		put_str(req, "1:str", thread);
+		put_bool(req, "2:bool", TRUE);
+		g_autoptr(J) reply =
+			square_rpc(s, "getSquareThread", req, error);
+		J *info = field(reply, "1");
+
+		if (!reply || g_strcmp0(nonempty(info, "2"), chat)) {
+			json_object_put(out);
+			return reply ? problem(error,
+					       "LINE returned another room's thread.") :
+				       NULL;
+		}
+		/* SquareThreadState: 1 ALIVE, 2 DELETED. */
+		put_bool(out, "deleted",
+			 json_object_get_int(field(info, "5")) == 2);
+		put_num(out, "readOnlyAt",
+			json_object_get_int64(field(info, "7")));
+		/* SquareThreadMembershipState: 1 JOINED, 2 LEFT. */
+		put_bool(out, "following",
+			 json_object_get_int(field(field(reply, "2"), "5")) ==
+				 1);
+		J *raw_root = NULL;
+		J *root = format_square_message(s, field(reply, "3"), NULL,
+						NULL, my_member_id, &raw_root);
+
+		if (root) {
+			g_autoptr(J) one = array();
+
+			json_object_array_add(one, root);
+			resolve_square_senders(s, nonempty(info, "3"), one);
+			put(out, "root", json_object_get(root));
+		}
+	}
+	g_autofree char *next = NULL;
+	gboolean more = FALSE;
+	J *rows = square_events(s, chat, thread, my_member_id, continuation,
+				raw_out, &next, &more, error);
+
+	if (!rows) {
+		json_object_put(out);
+		return NULL;
+	}
+	put(out, "messages", rows);
+	if (next && more)
+		put_str(out, "next", next);
+	put_str(out, "chat", chat);
+	put_str(out, "thread", thread);
+	return out;
+}
+
+/* GetSquareThreadMidRequest {1: chatMid, 2: messageId}: a message's thread. */
+J *line_square_thread_mid(Line *s, const char *chat, const char *message,
+			  GError **error)
+{
+	if (!line_square_id(chat, 'm') || !decimal_id(message))
+		return problem(error, "Select a message in this OpenChat.");
+	g_autoptr(J) req = obj();
+
+	put_str(req, "1:str", chat);
+	put_str(req, "2:str", message);
+	g_autoptr(J) reply = square_rpc(s, "getSquareThreadMid", req, error);
+	const char *thread = nonempty(reply, "1");
+
+	if (!reply)
+		return NULL;
+	if (!line_square_thread_id(thread))
+		return problem(error,
+			       "LINE returned no thread for this message.");
+	J *out = obj();
+
+	put_str(out, "thread", thread);
+	return out;
+}
+
+/*
+ * A text reply in a thread: sendSquareThreadMessage {1: reqSeq, 2: chatMid,
+ * 3: threadMid, 4: SquareMessage {1: Message, 3: fromType SQUARE (3)}}.
+ */
+J *line_square_thread_send(Line *s, const char *chat, const char *thread,
+			   const char *my_member_id, const char *text,
+			   gint32 seq, GError **error)
+{
+	if (!line_square_id(chat, 'm') || !line_square_thread_id(thread) ||
+	    seq <= 0)
+		return problem(error, "Choose a thread in this OpenChat.");
+	if (!text || !*text || !g_utf8_validate(text, -1, NULL) ||
+	    strlen(text) > 20000)
+		return problem(error,
+			       "Enter a message of up to 20,000 UTF-8 bytes.");
+	g_autoptr(J) req = obj();
+	J *sq_msg = obj(), *msg = obj();
+
+	if (line_square_id(my_member_id, 'p'))
+		put_str(msg, "1:str", my_member_id);
+	put_str(msg, "2:str", chat);
+	put_num(msg, "3:i32", 4); /* MIDType.SQUARE_CHAT */
+	put_num(msg, "5:i64", 0);
+	put_num(msg, "6:i64", 0);
+	put_str(msg, "10:str", text);
+	put_bool(msg, "14:bool", FALSE);
+	put_num(msg, "15:i32", 0); /* ContentType.NONE (text) */
+	put_num(msg, "19:byte", 0);
+	put(sq_msg, "1:obj", msg);
+	put_num(sq_msg, "3:i32", 3); /* MIDType.SQUARE */
+	put_num(req, "1:i32", seq);
+	put_str(req, "2:str", chat);
+	put_str(req, "3:str", thread);
+	put(req, "4:obj", sq_msg);
+	g_autoptr(J) reply =
+		square_rpc(s, "sendSquareThreadMessage", req, error);
+	if (!reply)
+		return NULL;
+	const char *id = nonempty(field(field(reply, "1"), "1"), "4");
+
+	if (!id)
+		return problem(
+			error,
+			"LINE returned no message ID. Check the thread before resending.");
+	J *out = obj();
+
+	put_str(out, "id", id);
+	put_str(out, "thread", thread);
+	return out;
+}
+
+/* Follow or stop following: joinSquareThread / leaveSquareThread {1, 2}. */
+J *line_square_thread_follow(Line *s, const char *chat, const char *thread,
+			     gboolean follow, GError **error)
+{
+	if (!line_square_id(chat, 'm') || !line_square_thread_id(thread))
+		return problem(error, "Choose a thread in this OpenChat.");
+	g_autoptr(J) req = obj();
+
+	put_str(req, "1:str", chat);
+	put_str(req, "2:str", thread);
+	g_autoptr(J) reply =
+		square_rpc(s, follow ? "joinSquareThread" : "leaveSquareThread",
+			   req, error);
+	if (!reply)
+		return NULL;
+	J *out = obj();
+
+	put_str(out, "thread", thread);
+	put_bool(out, "following", follow);
+	return out;
+}
+
+/* MarkThreadsAsReadRequest {1: chatMid}: every thread in the room. */
+J *line_square_threads_read(Line *s, const char *chat, GError **error)
+{
+	if (!line_square_id(chat, 'm'))
+		return problem(error, "Choose an OpenChat conversation.");
+	g_autoptr(J) req = obj();
+
+	put_str(req, "1:str", chat);
+	return square_rpc(s, "markThreadsAsRead", req, error);
 }
 
 static void note_square_read(J *ranges, const char *my_member_id,

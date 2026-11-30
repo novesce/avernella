@@ -2643,7 +2643,8 @@ enum message_action {
 	A_PLAY_VIDEO,
 	A_PLAY_SOUND,
 	A_DESTROY,
-	A_REPORT
+	A_REPORT,
+	A_THREAD
 };
 
 static gboolean openchat_can_destroy(void)
@@ -2710,6 +2711,9 @@ static int actions(enum message_action *out)
 	if (!json_object_get_boolean(ui_field(m.row, "own")) && ui.selected &&
 	    ui.selected[0] == 'm')
 		out[n++] = A_REPORT;
+	if (ui.selected && ui.selected[0] == 'm' &&
+	    g_strcmp0(ui_string(m.row, "type", ""), "chat_event"))
+		out[n++] = A_THREAD;
 	return n;
 }
 
@@ -2807,6 +2811,16 @@ static void menu_action(enum message_action a)
 
 		close_overlay();
 		ui_openchat_report_message(chat, id);
+		break;
+	}
+	case A_THREAD: {
+		g_autofree char *chat = g_strdup(m.chat);
+		g_autofree char *id = g_strdup(m.id);
+		g_autofree char *thread =
+			g_strdup(ui_string(m.row, "threadMid", NULL));
+
+		close_overlay();
+		ui_openchat_open_thread(chat, id, thread);
 		break;
 	}
 	}
@@ -6839,7 +6853,8 @@ void ui_media_overlay(void)
 					       _("Play video"),
 					       _("Play sound"),
 					       _("Delete for everyone"),
-					       _("Report…") };
+					       _("Report…"),
+					       _("Reply in thread") };
 		enum message_action arr[16];
 		int count = m.mode == MENU ? actions(arr) :
 					     (int)G_N_ELEMENTS(reaction_labels);

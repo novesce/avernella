@@ -1023,6 +1023,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "Kostenloses Stickerpaket" },
 	{ "Download", "Herunterladen" },
 	{ "Adding the sticker pack…", "Stickerpaket wird hinzugefügt…" },
+	{ "Thread", "Thread" },
+	{ "Loading the thread…", "Thread wird geladen…" },
+	{ "Older replies", "Ältere Antworten" },
+	{ "No replies yet.", "Noch keine Antworten." },
+	{ "This thread is closed.", "Dieser Thread ist geschlossen." },
+	{ "Reply in thread…", "Im Thread antworten…" },
+	{ "Unfollow", "Nicht mehr folgen" },
+	{ "Follow", "Folgen" },
+	{ "Reply in thread", "Im Thread antworten" },
 };
 
 const struct ui_lang_table ui_lang_de = {

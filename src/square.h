@@ -155,3 +155,15 @@ J *line_square_delete(Line *s, const char *square, GError **error);
 J *line_square_report(Line *s, const char *square, const char *chat,
 		      const char *message, const char *member, int type,
 		      GError **error);
+gboolean line_square_thread_id(const char *id);
+J *line_square_thread(Line *s, const char *chat, const char *thread,
+		      const char *my_member_id, const char *continuation,
+		      J **raw_out, GError **error);
+J *line_square_thread_mid(Line *s, const char *chat, const char *message,
+			  GError **error);
+J *line_square_thread_send(Line *s, const char *chat, const char *thread,
+			   const char *my_member_id, const char *text,
+			   gint32 seq, GError **error);
+J *line_square_thread_follow(Line *s, const char *chat, const char *thread,
+			     gboolean follow, GError **error);
+J *line_square_threads_read(Line *s, const char *chat, GError **error);

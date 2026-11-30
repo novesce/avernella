@@ -1007,6 +1007,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "무료 스티커" },
 	{ "Download", "다운로드" },
 	{ "Adding the sticker pack…", "스티커 추가 중…" },
+	{ "Thread", "스레드" },
+	{ "Loading the thread…", "스레드 불러오는 중…" },
+	{ "Older replies", "이전 답글" },
+	{ "No replies yet.", "아직 답글이 없습니다." },
+	{ "This thread is closed.", "이 스레드는 닫혔습니다." },
+	{ "Reply in thread…", "스레드에 답글…" },
+	{ "Unfollow", "팔로우 취소" },
+	{ "Follow", "팔로우" },
+	{ "Reply in thread", "스레드에서 답글" },
 };
 
 const struct ui_lang_table ui_lang_ko = {

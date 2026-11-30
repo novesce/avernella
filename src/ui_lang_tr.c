@@ -998,6 +998,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "Ücretsiz çıkartma paketi" },
 	{ "Download", "İndir" },
 	{ "Adding the sticker pack…", "Çıkartma paketi ekleniyor…" },
+	{ "Thread", "Konu" },
+	{ "Loading the thread…", "Konu yükleniyor…" },
+	{ "Older replies", "Daha eski yanıtlar" },
+	{ "No replies yet.", "Henüz yanıt yok." },
+	{ "This thread is closed.", "Bu konu kapatıldı." },
+	{ "Reply in thread…", "Konuda yanıtla…" },
+	{ "Unfollow", "Takibi bırak" },
+	{ "Follow", "Takip et" },
+	{ "Reply in thread", "Konuda yanıtla" },
 };
 
 const struct ui_lang_table ui_lang_tr = {

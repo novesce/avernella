@@ -1000,6 +1000,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "Bộ sticker miễn phí" },
 	{ "Download", "Tải xuống" },
 	{ "Adding the sticker pack…", "Đang thêm bộ sticker…" },
+	{ "Thread", "Chủ đề" },
+	{ "Loading the thread…", "Đang tải chủ đề…" },
+	{ "Older replies", "Trả lời cũ hơn" },
+	{ "No replies yet.", "Chưa có trả lời." },
+	{ "This thread is closed.", "Chủ đề này đã đóng." },
+	{ "Reply in thread…", "Trả lời trong chủ đề…" },
+	{ "Unfollow", "Bỏ theo dõi" },
+	{ "Follow", "Theo dõi" },
+	{ "Reply in thread", "Trả lời trong chủ đề" },
 };
 
 const struct ui_lang_table ui_lang_vi = {

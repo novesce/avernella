@@ -1208,6 +1208,105 @@ static void test_square_actions(void)
 	script = NULL;
 }
 
+#define THREAD_MID "t88888888888888888888888888888888"
+#define ROOT_MSG                                                       \
+	"{\"1:obj\":{\"1:str\":\"" PEER_MEM "\",\"2:str\":\"" CHAT_MID \
+	"\",\"4:str\":\"100\",\"5:i64\":1,\"10:str\":\"Root\","        \
+	"\"15:i32\":0},\"6:obj\":{\"1:str\":\"" THREAD_MID "\","       \
+	"\"2:bool\":true}}"
+
+/* Reply threads, as SquareRemoteDataSourceImpl sends them. */
+static void test_square_threads(void)
+{
+	static const struct rpc_step steps[] = {
+		/* GetSquareThreadMidRequest {1: chatMid, 2: messageId} */
+		{ "getSquareThreadMid",
+		  "{\"1\":{\"1\":\"" CHAT_MID "\",\"2\":\"100\"}}",
+		  "{\"0:obj\":{\"1:str\":\"" THREAD_MID "\"}}" },
+		/* GetSquareThreadRequest {1: threadMid, 2: includeRoot} */
+		{ "getSquareThread",
+		  "{\"1\":{\"1\":\"" THREAD_MID "\",\"2\":true}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:str\":\"" THREAD_MID
+		  "\",\"2:str\":\"" CHAT_MID "\",\"5:i32\":1},"
+		  "\"2:obj\":{\"5:i32\":1},\"3:obj\":" ROOT_MSG "}}" },
+		/* The author's name, when the thread names no OpenChat. */
+		{ "getSquareMember", "{\"1\":{\"2\":\"" PEER_MEM "\"}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:str\":\"" PEER_MEM
+		  "\",\"3:str\":\"Peer\"}}}" },
+		/* The thread's messages: fetchSquareChatEvents, threadMid 9. */
+		{ "fetchSquareChatEvents",
+		  "{\"1\":{\"1\":0,\"2\":\"" CHAT_MID "\",\"9\":\"" THREAD_MID
+		  "\",\"3\":\"\",\"4\":50,\"5\":1,\"6\":1,\"8\":1}}",
+		  "{\"0:obj\":{\"2:list:obj\":[{\"2:i64\":2,\"3:i32\":0,"
+		  "\"4:obj\":{\"1:obj\":{\"2:obj\":{\"1:obj\":{\"1:str\":\"" PEER_MEM
+		  "\",\"2:str\":\"" CHAT_MID "\",\"4:str\":\"101\",\"5:i64\":2,"
+		  "\"10:str\":\"Reply\",\"15:i32\":0}},\"3:str\":\"Peer\"}}}]}}" },
+		/* The author's name, when the thread names no OpenChat. */
+		{ "getSquareMember", "{\"1\":{\"2\":\"" PEER_MEM "\"}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:str\":\"" PEER_MEM
+		  "\",\"3:str\":\"Peer\"}}}" },
+		/*
+		 * SendSquareThreadMessageRequest {1: reqSeq, 2: chatMid,
+		 * 3: threadMid, 4: SquareMessage {1, 3 fromType SQUARE}}
+		 */
+		{ "sendSquareThreadMessage",
+		  "{\"1\":{\"1\":9,\"2\":\"" CHAT_MID "\",\"3\":\"" THREAD_MID
+		  "\",\"4\":{\"1\":{\"1\":\"" ME_MEM "\",\"2\":\"" CHAT_MID
+		  "\",\"3\":4,\"5\":0,\"6\":0,\"10\":\"Hi\",\"14\":false,"
+		  "\"15\":0,\"19\":0},\"3\":3}}}",
+		  "{\"0:obj\":{\"1:obj\":{\"1:obj\":{\"4:str\":\"102\"}}}}" },
+		{ "joinSquareThread",
+		  "{\"1\":{\"1\":\"" CHAT_MID "\",\"2\":\"" THREAD_MID "\"}}",
+		  "{\"0:obj\":{}}" },
+		{ "leaveSquareThread",
+		  "{\"1\":{\"1\":\"" CHAT_MID "\",\"2\":\"" THREAD_MID "\"}}",
+		  "{\"0:obj\":{}}" },
+		{ "markThreadsAsRead", "{\"1\":{\"1\":\"" CHAT_MID "\"}}",
+		  "{\"0:obj\":{}}" },
+	};
+	g_autoptr(GError) error = NULL;
+	Line s = { .service_code = -1 };
+
+	use_script(steps, G_N_ELEMENTS(steps));
+	g_autoptr(J) mid = line_square_thread_mid(&s, CHAT_MID, "100", &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(strfield(mid, "thread"), ==, THREAD_MID);
+	g_autoptr(J) thread = line_square_thread(&s, CHAT_MID, THREAD_MID,
+						 ME_MEM, NULL, NULL, &error);
+	g_assert_no_error(error);
+	g_assert_true(json_object_get_boolean(field(thread, "following")));
+	g_assert_cmpstr(strfield(field(thread, "root"), "threadMid"), ==,
+			THREAD_MID);
+	g_assert_cmpstr(strfield(field(thread, "root"), "text"), ==, "Root");
+	g_assert_cmpstr(strfield(field(thread, "root"), "from"), ==, "Peer");
+	J *replies = field(thread, "messages");
+
+	g_assert_cmpuint(json_object_array_length(replies), ==, 1);
+	g_assert_cmpstr(strfield(json_object_array_get_idx(replies, 0), "text"),
+			==, "Reply");
+	g_autoptr(J) sent = line_square_thread_send(&s, CHAT_MID, THREAD_MID,
+						    ME_MEM, "Hi", 9, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(strfield(sent, "id"), ==, "102");
+	g_autoptr(J) on = line_square_thread_follow(&s, CHAT_MID, THREAD_MID,
+						    TRUE, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) off = line_square_thread_follow(&s, CHAT_MID, THREAD_MID,
+						     FALSE, &error);
+	g_assert_no_error(error);
+	g_autoptr(J) read = line_square_threads_read(&s, CHAT_MID, &error);
+	g_assert_no_error(error);
+	/* Malformed thread IDs and empty text never reach LINE. */
+	g_assert_null(line_square_thread_send(&s, CHAT_MID, "../x", ME_MEM,
+					      "Hi", 10, &error));
+	g_clear_error(&error);
+	g_assert_null(line_square_thread_send(&s, CHAT_MID, THREAD_MID, ME_MEM,
+					      "", 10, &error));
+	g_clear_error(&error);
+	g_assert_cmpuint(script_calls, ==, script_steps);
+	script = NULL;
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -1221,5 +1320,6 @@ int main(int argc, char **argv)
 			test_discover_and_forward);
 	g_test_add_func("/square/peer-reads", test_peer_reads);
 	g_test_add_func("/square/actions", test_square_actions);
+	g_test_add_func("/square/threads", test_square_threads);
 	return g_test_run();
 }

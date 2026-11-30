@@ -1018,6 +1018,15 @@ static const char *const strings[][2] = {
 	{ "Free sticker pack", "Pek pelekat percuma" },
 	{ "Download", "Muat turun" },
 	{ "Adding the sticker pack…", "Menambah pek pelekat…" },
+	{ "Thread", "Bebenang" },
+	{ "Loading the thread…", "Memuatkan bebenang…" },
+	{ "Older replies", "Balasan lebih lama" },
+	{ "No replies yet.", "Belum ada balasan." },
+	{ "This thread is closed.", "Bebenang ini telah ditutup." },
+	{ "Reply in thread…", "Balas dalam bebenang…" },
+	{ "Unfollow", "Nyahikut" },
+	{ "Follow", "Ikut" },
+	{ "Reply in thread", "Balas dalam bebenang" },
 };
 
 const struct ui_lang_table ui_lang_ms = {
