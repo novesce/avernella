@@ -3,18 +3,23 @@
  * The worker's io_uring event loop must behave like poll(): level-triggered
  * readiness, timeouts, descriptors that change between waits, and signalfd
  * records read into the registered buffer. The ring must also refuse every
- * request outside its allowlist.
+ * request outside its allowlist. Built without liburing, there is no ring
+ * and waiting is poll(): the readiness checks still run against that.
  */
 #include "../src/event_ring.c"
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/signalfd.h>
 
+#ifndef LINE_HAVE_LIBURING
+#define LINE_HAVE_LIBURING 0
+#endif
+
 static struct line_event_ring *open_or_skip(void)
 {
 	struct line_event_ring *ring = line_event_ring_open(4);
 
-	if (!ring)
+	if (!ring && LINE_HAVE_LIBURING)
 		g_test_skip("io_uring is not available here");
 	return ring;
 }
@@ -29,7 +34,7 @@ static void test_poll(void)
 				{ .fd = -1, .events = POLLIN } };
 	guint64 one = 1;
 
-	if (!ring)
+	if (!ring && LINE_HAVE_LIBURING)
 		return;
 	g_assert_cmpint(line_event_ring_wait(ring, fds, 3, 20), ==, 0);
 	g_assert_cmpint(write(b, &one, sizeof(one)), ==, sizeof(one));
@@ -59,6 +64,7 @@ static void test_poll(void)
 	close(c);
 }
 
+#if LINE_HAVE_LIBURING
 static void test_read_slot(void)
 {
 	struct line_event_ring *ring = open_or_skip();
@@ -134,21 +140,26 @@ static void test_restricted(void)
 	close(pipe_fds[1]);
 	line_event_ring_close(ring);
 }
+#endif
 
 static void test_switch_off(void)
 {
 	g_setenv("LINE_DISABLE_IO_URING", "1", TRUE);
 	g_assert_null(line_event_ring_open(4));
 	g_unsetenv("LINE_DISABLE_IO_URING");
+#if LINE_HAVE_LIBURING
 	g_assert_null(line_event_ring_open(RING_SLOTS + 1));
+#endif
 }
 
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/event-ring/poll", test_poll);
+#if LINE_HAVE_LIBURING
 	g_test_add_func("/event-ring/read-slot", test_read_slot);
 	g_test_add_func("/event-ring/restricted", test_restricted);
+#endif
 	g_test_add_func("/event-ring/switch-off", test_switch_off);
 	return g_test_run();
 }
