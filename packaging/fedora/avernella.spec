@@ -5,7 +5,7 @@
 Name:           avernella
 Version:        0.1
 Release:        %{?snapshot:0.%{snapshot}.}1%{?dist}
-Summary:        Native Linux desktop client compatible with LINE
+Summary:        Unofficial native Linux desktop client compatible with LINE
 License:        GPL-3.0-or-later AND MIT AND BSD-3-Clause AND OFL-1.1
 URL:            https://github.com/novesce/avernella
 Source0:        %{name}-%{version}.tar.gz
@@ -60,6 +60,10 @@ Recommends:     xdg-desktop-portal
 %description
 Avernella is an independent native Linux desktop client for LINE personal
 accounts. It supports chats, attachments, voice and video calls, and LIFF apps.
+
+Avernella is unofficial and not affiliated with LY Corporation. It comes with
+ABSOLUTELY NO WARRANTY. LINE may restrict accounts that use unofficial
+clients; for an account you cannot afford to lose, use an official LINE app.
 
 %prep
 %autosetup
