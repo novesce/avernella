@@ -153,13 +153,13 @@ A **generation** number protects against stale replies: `stop_worker()` incremen
 | ---- | ------- |
 | Session | `login`, `logout`, `foreground` (tells the worker whether the window is focused, which changes polling speed) |
 | Chat list and history | `chats`, `history`, `olderHistory`, `markRead`, `findMessages`, `findAllMessages` |
-| Sending | `send`, `sendPhoto`, `sendFile` (with `type` `video`, `audio` or a file), `sendSticker`, `forwardMessage`, `react`, `unsend` |
+| Sending | `send`, `sendPhoto`, `sendFile` (with `type` `video`, `audio` or a file), `sendSticker`, `forwardMessage`, `react`, `unsend`, `postback`, `chatMute`, `chatHide`, `chatRemove` |
 | Announcements | `announcements`, `announceMessage`, `removeAnnouncement` |
 | Media | `photo`, `saveFile`, `openVideo`, `videoPoster`, `releaseMedia` |
 | Images (queued on the image thread) | `avatar`, `emoji`, `sticker`, `flexImage`, and `photo` for a sticker message |
 | Stickers and emoji | `stickerCatalog`, `emojiCatalog` |
 | Friends | `friends`, `findFriend`, `addFriend`, `friendInvite`, `openFriend`, `renameFriend`, `setFriendFavorite`, `setFriendHidden`, `setFriendBlocked`, `addRecommendation`, `friendRequests`, `acceptFriendRequest`, `declineFriendRequest` |
-| Profiles | `myProfile`, `updateMyProfile`, `updateMyPicture`, `profileCard`, `openProfileChat`, `addProfileFriend`, `setProfileBlocked` |
+| Profiles | `myProfile`, `updateMyProfile`, `myBirthday`, `updateMyBirthday`, `updateMyPicture`, `profileCard`, `openProfileChat`, `addProfileFriend`, `setProfileBlocked` |
 | Groups | `createGroup`, `groupMembers`, `inviteGroup`, `removeGroupMember`, `cancelGroupInvite`, `renameGroup`, `leaveGroup`, `groupLink`, `setGroupLink`, `renewGroupLink`, `groupInvitations`, `joinGroup`, `declineGroup` |
 | Shared content | `sharedList`, `sharedPost`, `sharedPhotos`, `sharedPhoto` |
 | LINE apps | `liffView` |

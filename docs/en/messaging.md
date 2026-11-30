@@ -209,10 +209,28 @@ It is stored as the `MENTION` metadata value. **Note:** metadata isn't encrypted
 
 `line_message_action()`:
 
-- **React:** `react` on `/S4` with `{1: {1: reqSeq, 2: message ID (i64), 3: {1: type}}}`. Types: 1 none (remove), 2 nice, 3 love, 4 fun, 5 amazing, 6 sad, 7 omg. The UI labels them Like, Love, Laugh, Amazing, Sad and Surprised.
+- **React:** `react` on `/S4` with `{1: {1: reqSeq, 2: message ID (i64), 3: {1: type}}}`. Types (PredefinedReactionType): 2 nice, 3 love, 4 fun, 5 amazing, 6 sad, 7 omg. The UI labels them Like, Love, Laugh, Amazing, Sad and Surprised.
+- **Remove your reaction:** `cancelReaction` on `/S4` with `{1: {1: reqSeq, 2: message ID (i64)}}`. The enum has no "none" value, so the UI's **Remove reaction** (`react` with `"reaction": "none"`) goes here. OpenChat reactions use SquareService's own enum, where 1 is UNDO.
 - **Unsend:** `unsendMessage` with `{1: reqSeq, 2: message ID}`. The worker allows it only for your own messages.
 
 When LINE confirms an unsend or sends operation 64 or 65, Avernella replaces the matching message, including a sticker, with a centered **Message unsent** label. The app discards the content from its cached history and keeps a bounded local record of the chat, message ID, and original send time when known. That record belongs to the signed-in account and keeps a delayed history response from restoring the original content.
+
+## Mute, hide and delete a chat
+
+Right-click a person or group chat for these. All three act on LINE, so every signed-in device follows. Evidence: [analysis/linejs-gap.md](../../analysis/linejs-gap.md).
+
+| Worker method | RPC on `/S4` | Arguments |
+| --- | --- | --- |
+| `chatMute` (person) | `updateNotificationSetting` | `{1: {1: reqSeq, 2: user MID, 3: mute}}` |
+| `chatMute` (group) | `updateChat` | `{1: {1: reqSeq, 2: {2: chat MID, 4: notificationDisabled}, 3: 8}}` (8 = ChatAttribute NOTIFICATION_SETTING) |
+| `chatHide` | `setChatHiddenStatus` | `{1: {1: reqSeq, 2: chat MID, 3: last message ID (i64), 4: true}}` |
+| `chatRemove` | `sendChatRemoved` | `{1: seq, 2: chat MID, 3: last message ID (string), 4: 0}` (flat arguments; session ID always 0) |
+
+`chat_setting()` in `main.c` checks that the chat is in the worker's list, is not an OpenChat, and, for hide and delete, that `last` is the newest message ID the worker itself saw for that chat. A stale UI gets "Refresh the chat list, then try again." Each call takes a fresh `reserve_sequence()`. The message box then reports `hiddenAtMessageId` (field 10) or `lastRemovedMessageId` (field 8), and `line_chats()` already leaves a chat out while its newest message is at or below the larger of the two. A hidden chat comes back with its history when a newer message arrives; a deleted chat comes back empty, because history up to that ID is cleared (`clearThrough`). OpenChat rooms keep the local, this-device mute only.
+
+## Postback buttons
+
+A bot's Flex button can carry a `postback` action (`data`, and optionally `text`, `displayText`, `inputOption`, `fillInText`). `ui_flex.c` marks such a button with an internal `postback:<data>` target that is never opened. A click sends `postback` with only the chat, the message ID and the data, at most one at a time. `line_send_postback()` finds the action again in the stored message's `FLEX_JSON` by its data, so the UI cannot make up a URL, and refuses messages from yourself or with no such action. It builds `linepostback://postback?_data=…&_text=…&_displayText=…&_io=…&_fi=…` with the parameters present, escaped as Android's `Uri.encode()` does, and calls `sendPostback` on `/S4` with `{2: {1: message ID (string), 2: url, 3: chat MID, 4: sender MID}}`. The call carries no request sequence. Date and time picker postbacks (`/datetimepicker`) are not supported yet.
 
 ## Read receipts
 

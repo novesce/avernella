@@ -90,7 +90,8 @@ enum action {
 	A_DECLINE,
 	A_ADD_BACK,
 	A_PERSON,
-	A_ACCT_SETTING
+	A_ACCT_SETTING,
+	A_BIRTHDAY_PUBLIC
 };
 
 struct control {
@@ -120,6 +121,11 @@ static struct {
 	/* Account. */
 	Json *me, *acct_settings;
 	guint me_tag, save_tag, picture_tag, acct_tag, acct_save_tag;
+	/* Birthday: the saved value, the form's switches and its requests. */
+	Json *birthday_saved;
+	Editor birthday;
+	gboolean day_public, year_public;
+	guint birthday_tag, birthday_save_tag;
 	enum section section;
 	Editor name, status;
 	Editor hex[UI_COLOR_COUNT]; /* custom colors, as typed */
@@ -222,8 +228,14 @@ enum {
 	HEX_ACCENT = 3,
 	HEX_BACKGROUND,
 	HEX_SENT,
-	HEX_RECEIVED
+	HEX_RECEIVED,
+	BIRTHDAY_FIELD
 };
+
+static gboolean is_hex(int which)
+{
+	return which >= HEX_ACCENT && which <= HEX_RECEIVED;
+}
 
 static enum ui_color color_of(int which)
 {
@@ -232,9 +244,10 @@ static enum ui_color color_of(int which)
 
 static Editor *editor_for(int which)
 {
-	return which == 1 ? &p.name :
-	       which == 2 ? &p.status :
-			    &p.hex[color_of(which)];
+	return which == 1	       ? &p.name :
+	       which == 2	       ? &p.status :
+	       which == BIRTHDAY_FIELD ? &p.birthday :
+					 &p.hex[color_of(which)];
 }
 
 /* The color a field stands for, as drawn now. */
@@ -586,18 +599,63 @@ static void card_action(enum action action)
 
 /* ----- Settings ----- */
 
+/* "MM-DD" or "YYYY-MM-DD", as the worker reports and accepts it. */
+static char *birthday_text(Json *b)
+{
+	int month = json_object_get_int(ui_field(b, "month")),
+	    day = json_object_get_int(ui_field(b, "day")),
+	    year = json_object_get_int(ui_field(b, "year"));
+
+	if (month < 1 || day < 1)
+		return g_strdup("");
+	return year > 0 ? g_strdup_printf("%04d-%02d-%02d", year, month, day) :
+			  g_strdup_printf("%02d-%02d", month, day);
+}
+
+static void load_birthday(void)
+{
+	g_autofree char *text = birthday_text(p.birthday_saved);
+
+	editor_text(&p.birthday, text);
+	p.day_public = json_object_get_boolean(
+		ui_field(p.birthday_saved, "dayPublic"));
+	p.year_public = json_object_get_boolean(
+		ui_field(p.birthday_saved, "yearPublic"));
+}
+
 static void load_form(void)
 {
 	editor_text(&p.name, ui_string(p.me, "name", ui.name ? ui.name : ""));
 	editor_text(&p.status, ui_string(p.me, "status", ""));
+	load_birthday();
 }
 
-static gboolean form_changed(void)
+static gboolean profile_changed(void)
 {
 	return p.me &&
 	       (g_strcmp0(editor_value(&p.name), ui_string(p.me, "name", "")) ||
 		g_strcmp0(editor_value(&p.status),
 			  ui_string(p.me, "status", "")));
+}
+
+static gboolean birthday_changed(void)
+{
+	Json *b = p.birthday_saved;
+
+	if (!b)
+		return FALSE;
+	g_autofree char *saved = birthday_text(b);
+
+	return g_strcmp0(saved, editor_value(&p.birthday)) ||
+	       p.day_public !=
+		       json_object_get_boolean(ui_field(b, "dayPublic")) ||
+	       p.year_public !=
+		       json_object_get_boolean(ui_field(b, "yearPublic"));
+}
+
+static gboolean form_changed(void)
+{
+	return profile_changed() || birthday_changed();
 }
 
 static const char *const acct_setting_keys[] = {
@@ -619,6 +677,8 @@ static void request_me(void)
 	ui_rpc("myProfile", NULL, p.me_tag);
 	p.acct_tag = next_tag();
 	ui_rpc("accountSettings", NULL, p.acct_tag);
+	p.birthday_tag = next_tag();
+	ui_rpc("myBirthday", NULL, p.birthday_tag);
 }
 
 void ui_settings_open(void)
@@ -648,9 +708,27 @@ static void focus_field(int which, int x, Rect r)
 	ui.dirty = TRUE;
 }
 
+static void save_birthday(void)
+{
+	Json *changes = json_object_new_object();
+
+	json_object_object_add(
+		changes, "date",
+		json_object_new_string(editor_value(&p.birthday)));
+	json_object_object_add(changes, "dayPublic",
+			       json_object_new_boolean(p.day_public));
+	json_object_object_add(changes, "yearPublic",
+			       json_object_new_boolean(p.year_public));
+	p.birthday_save_tag = next_tag();
+	set_text(&p.settings_note, _("Saving…"));
+	ui_rpc("updateMyBirthday", changes, p.birthday_save_tag);
+}
+
 static void save_form(void)
 {
-	if (!form_changed() || p.save_tag)
+	if (birthday_changed() && !p.birthday_save_tag)
+		save_birthday();
+	if (!profile_changed() || p.save_tag)
 		return;
 	Json *changes = json_object_new_object();
 
@@ -727,8 +805,9 @@ static void field(int which, const char *title, int x, int y, int w)
 	ui_draw_rounded(r, 4, INNER);
 	ui_draw_edit(e, (Rect){ r.x + 2, r.y + 2, r.w - 4, r.h - 4 },
 		     p.editing == which,
-		     which == 1 ? _("Display name") :
-				  _("What's on your mind?"));
+		     which == 1		     ? _("Display name") :
+		     which == BIRTHDAY_FIELD ? "MM-DD" :
+					       _("What's on your mind?"));
 	control(r, A_FIELD, which);
 }
 
@@ -800,6 +879,23 @@ static int profiles_section(int x, int y, int w)
 	y += 88;
 	ui_draw_label(_("Names up to 20 characters, status up to 500."),
 		      (Rect){ x, y - 16, form_w, 20 }, 13, 400, FAINT, FALSE);
+	if (p.birthday_saved) {
+		y += 16;
+		field(BIRTHDAY_FIELD, _("Birthday"), x, y, form_w);
+		y += 72;
+		ui_draw_label(
+			_("MM-DD, or YYYY-MM-DD with the year. Leave empty to remove it."),
+			(Rect){ x, y, form_w, 20 }, 13, 400, FAINT, FALSE);
+		y += 32;
+		y += setting_row(x, y, form_w, _("Show my birthday"),
+				 _("Friends see the day and get a reminder."),
+				 NULL, A_BIRTHDAY_PUBLIC, 0, TRUE,
+				 p.day_public);
+		y += setting_row(x, y, form_w, _("Show my birth year"),
+				 _("Friends also see the year you were born."),
+				 NULL, A_BIRTHDAY_PUBLIC, 1, TRUE,
+				 p.year_public);
+	}
 	if (preview) {
 		Json *row = json_object_new_object();
 
@@ -1621,8 +1717,9 @@ static void draw_settings(void)
 		button((Rect){ bar.x + bar.w - 220, bar.y + 10, 80, 32 },
 		       _("Reset"), INNER, INK, A_RESET, 0);
 		button((Rect){ bar.x + bar.w - 132, bar.y + 10, 120, 32 },
-		       p.save_tag ? _("Saving…") : _("Save Changes"), ACCENT,
-		       UI_ON_ACCENT, A_SAVE, 0);
+		       p.save_tag || p.birthday_save_tag ? _("Saving…") :
+							   _("Save Changes"),
+		       ACCENT, UI_ON_ACCENT, A_SAVE, 0);
 	}
 	if (p.settings_note && *p.settings_note) {
 		Rect n = { cx,
@@ -1849,6 +1946,13 @@ static void activate(struct control c, int x)
 	case A_SAVE:
 		save_form();
 		break;
+	case A_BIRTHDAY_PUBLIC:
+		if (c.arg)
+			p.year_public = !p.year_public;
+		else
+			p.day_public = !p.day_public;
+		ui.dirty = TRUE;
+		break;
 	case A_RESET:
 		stop_editing();
 		load_form();
@@ -1967,7 +2071,7 @@ static gboolean key(SDL_KeyboardEvent k)
 {
 	SDL_Keycode code = k.keysym.sym;
 
-	if (p.editing >= HEX_ACCENT) {
+	if (is_hex(p.editing)) {
 		if (code == SDLK_ESCAPE) {
 			/* Drop what was typed and show the colors in use. */
 			stop_editing();
@@ -2060,12 +2164,13 @@ gboolean ui_profile_event(SDL_Event *e)
 		return key(e->key);
 	case SDL_TEXTINPUT:
 		/* A hex color never needs more than "#RRGGBB" and a space. */
-		if (p.editing >= HEX_ACCENT) {
+		if (is_hex(p.editing) || p.editing == BIRTHDAY_FIELD) {
 			Editor *hex = editor_for(p.editing);
 			gsize kept = strlen(editor_value(hex)) -
 				     ABS(hex->cursor - hex->anchor);
 
-			if (kept + strlen(e->text.text) > 9)
+			if (kept + strlen(e->text.text) >
+			    (p.editing == BIRTHDAY_FIELD ? 10u : 9u))
 				return TRUE;
 		}
 		if (p.editing)
@@ -2252,6 +2357,32 @@ gboolean ui_profile_reply(const char *method, guint tag, Json *result,
 			apply_self(result);
 		return TRUE;
 	}
+	if (!strcmp(method, "myBirthday") && tag == p.birthday_tag) {
+		p.birthday_tag = 0;
+		if (!error && json_object_is_type(result, json_type_object)) {
+			gboolean editing = birthday_changed();
+
+			set_json(&p.birthday_saved, result);
+			if (!editing)
+				load_birthday();
+		}
+		ui.dirty = TRUE;
+		return TRUE;
+	}
+	if (!strcmp(method, "updateMyBirthday") && tag == p.birthday_save_tag) {
+		p.birthday_save_tag = 0;
+		if (error || !json_object_is_type(result, json_type_object)) {
+			set_text(&p.settings_note,
+				 error ? error :
+					 _("Could not save your birthday."));
+		} else {
+			set_json(&p.birthday_saved, result);
+			load_birthday();
+			set_text(&p.settings_note, _("Saved."));
+		}
+		ui.dirty = TRUE;
+		return TRUE;
+	}
 	if (!strcmp(method, "accountSettings") && tag == p.acct_tag) {
 		p.acct_tag = 0;
 		if (!error && json_object_is_type(result, json_type_object))
@@ -2418,7 +2549,8 @@ void ui_profile_reset(void)
 	p.requests_loaded = FALSE;
 	p.card_tag = p.action_tag = p.me_tag = p.save_tag = p.picture_tag =
 		p.acct_tag = p.acct_save_tag = p.requests_tag = p.answer_tag =
-			0;
+			p.birthday_tag = p.birthday_save_tag = 0;
+	g_clear_pointer(&p.birthday_saved, json_object_put);
 	g_clear_pointer(&p.card, json_object_put);
 	g_clear_pointer(&p.me, json_object_put);
 	g_clear_pointer(&p.acct_settings, json_object_put);

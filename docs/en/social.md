@@ -89,6 +89,7 @@ Unblocking also unhides. **Keep Memo** (`openKeepMemo`) opens your own `s->mid` 
 ## Your own profile
 
 - **Read:** `myProfile` → `line_own_profile()`, from `getProfile` on `/S4` (MID in field 1, name in 20, status in 24, picture in 33).
+- **Birthday:** `myBirthday` → `line_my_birthday()` reads `getExtendedProfile` on `/S4` with `{1: 8}` (USER_INITIATED); the reply's field 1 is ExtendedProfileBirthday: 1 year (`"YYYY"`), 2 year privacy, 5 day (`"MMDD"`), 6 day privacy, where PrivacyLevelType 0 is PUBLIC and 1 PRIVATE. `updateMyBirthday` → `line_update_birthday()` takes `MM-DD`, `YYYY-MM-DD` or an empty string (remove) plus `dayPublic` and `yearPublic`, checks the date, and calls `updateExtendedProfileAttribute` with `{1: reqSeq, 2: 0 (BIRTHDAY), 3: {1: {1: year, 2: year privacy, 5: day, 6: day privacy}}}`, leaving out year and day when unset and never sending the `*Enabled` flags, as the app's editor does. The Profiles page of User Settings shows the field and two switches.
 - **Edit:** `updateMyProfile` → `line_own_profile_update()`: `updateProfileAttributes` on `/S4` with `{1: reqSeq, 2: {1: {<attribute>: {1: value, 2: {}}}}}`, where attribute 2 is the display name (up to 20 characters) and 16 the status message (up to 500). Only changed attributes are sent.
 - **Picture:** `updateMyPicture`, see [Media: profile pictures](media.md#profile-pictures).
 

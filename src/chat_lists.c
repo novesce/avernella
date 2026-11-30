@@ -443,6 +443,20 @@ gboolean chat_set_muted(struct chat_lists *l, const char *chat, gboolean muted,
 	return commit(l, settings, e);
 }
 
+/* Drops this device's choice, so LINE's own setting applies again. */
+gboolean chat_unset_muted(struct chat_lists *l, const char *chat, GError **e)
+{
+	if (!valid_mid(chat))
+		return fail(e, "Choose an available conversation.");
+	if (!l || !get(get(l->settings, "muted"), chat))
+		return TRUE;
+	Json *settings = copy(l);
+
+	if (settings)
+		json_object_object_del(map(settings, "muted"), chat);
+	return commit(l, settings, e);
+}
+
 gboolean chat_strict_muted(struct chat_lists *l, const char *chat)
 {
 	return l && chat && *chat == 'c' &&

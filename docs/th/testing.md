@@ -63,6 +63,7 @@ python3 tests/group_media_apk.py --execute-presentation-codec "/path/to/LINE-26.
 | `test-event-ring` | `event_ring.c` | ลูป io_uring ของ worker ทำงานเหมือน `poll()` (level-triggered หมดเวลา และเปลี่ยน descriptor ขณะรออยู่) อ่านข้อมูลจาก signalfd ลงบัฟเฟอร์ที่ลงทะเบียน และปฏิเสธ `NOP`, `OPENAT`, `CONNECT`, descriptor ที่ไม่ได้ลงทะเบียน และคำสั่งลงทะเบียนอื่น ข้ามเทสต์เมื่อไม่มี io_uring เมื่อคอมไพล์โดยไม่มี liburing จะตรวจความพร้อมของ descriptor กับตัวสำรองที่ใช้ `poll()` แทน |
 | `test-sandbox` | `sandbox.c` | ในโปรเซสลูก: สิ่งที่แซนด์บ็อกซ์ของ worker ปฏิเสธ (exec, namespace, ptrace, io_uring, clone3, BPF, ioctl ที่พิมพ์ใส่เทอร์มินัล รวมถึงเมื่อตั้งบิตสูงไว้, การรอรับ TCP, สัญญาณไปข้างนอก) การครอบคลุมเธรดที่เริ่มไว้ก่อน การที่เธรด fork, memfd, UDP แบบรวมชุด และ TCP ขาออกยังใช้ได้ `LINE_DISABLE_SANDBOX=1` และการใช้ซ้ำสองครั้ง |
 | `test-friends` | `friends.c` | การค้นหา การเพิ่ม รายชื่อและการแบ่งหน้า รายการโปรด ชื่อ การซ่อนและบล็อก คำขอ การ์ด |
+| `test-chat-settings` | `messaging.c`, `friends.c` | ปิดเสียง ซ่อนและลบแชต การลบรีแอ็กชัน ปุ่ม postback วันเกิด |
 | `test-groups` | `groups.c` | การสร้าง การตรวจก่อนเชิญ สมาชิก คำเชิญ การเปลี่ยนชื่อ ลิงก์ การออกจากกลุ่ม |
 | `test-stickers` | `stickers.c` | แค็ตตาล็อก สิทธิ์การเป็นเจ้าของ URL ของภาพ การส่ง |
 | `test-emoji` | `emoji.c` | แค็ตตาล็อก ดัชนีชุด manifest นโยบายการดึงภาพ |

@@ -89,6 +89,7 @@ worker จำผลลัพธ์ไว้ (`lookup_result` ช่วงเว�
 ## โปรไฟล์ของคุณเอง
 
 - **อ่าน:** `myProfile` → `line_own_profile()` จาก `getProfile` บน `/S4` (MID ในฟิลด์ 1 ชื่อใน 20 สถานะใน 24 รูปใน 33)
+- **วันเกิด:** `myBirthday` → `line_my_birthday()` อ่าน `getExtendedProfile` บน `/S4` ด้วย `{1: 8}` (USER_INITIATED) ฟิลด์ 1 ของคำตอบคือ ExtendedProfileBirthday: 1 ปี (`"YYYY"`), 2 ความเป็นส่วนตัวของปี, 5 วัน (`"MMDD"`), 6 ความเป็นส่วนตัวของวัน โดย PrivacyLevelType 0 คือ PUBLIC และ 1 คือ PRIVATE `updateMyBirthday` → `line_update_birthday()` รับ `MM-DD`, `YYYY-MM-DD` หรือสตริงว่าง (ลบ) พร้อม `dayPublic` และ `yearPublic` ตรวจวันที่ แล้วเรียก `updateExtendedProfileAttribute` ด้วย `{1: reqSeq, 2: 0 (BIRTHDAY), 3: {1: {1: ปี, 2: ความเป็นส่วนตัวของปี, 5: วัน, 6: ความเป็นส่วนตัวของวัน}}}` โดยไม่ใส่ปีและวันเมื่อไม่ได้ตั้ง และไม่ส่งแฟล็ก `*Enabled` เหมือนตัวแก้ไขของแอป หน้า Profiles ใน User Settings แสดงช่องนี้กับสวิตช์สองตัว
 - **แก้ไข:** `updateMyProfile` → `line_own_profile_update()`: `updateProfileAttributes` บน `/S4` ด้วย `{1: reqSeq, 2: {1: {<attribute>: {1: ค่า, 2: {}}}}}` โดย attribute 2 คือชื่อที่แสดง (ไม่เกิน 20 ตัวอักษร) และ 16 คือข้อความสถานะ (ไม่เกิน 500) ส่งเฉพาะ attribute ที่เปลี่ยน
 - **รูป:** `updateMyPicture` ดู [มีเดีย](media.md)
 

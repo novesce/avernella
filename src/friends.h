@@ -45,6 +45,8 @@ J *line_account_settings_update(Line *s, const char *key, gboolean value,
 				gint32 reserved_seq, GError **error);
 
 J *line_own_profile(Line *s, GError **error);
+J *line_my_birthday(Line *s, GError **error);
+J *line_update_birthday(Line *s, J *changes, gint32 seq, GError **error);
 J *line_own_profile_update(Line *s, J *changes, gint32 reserved_seq,
 			   GError **error);
 J *line_add_recommendation(Line *s, const char *id, gint32 reserved_seq,

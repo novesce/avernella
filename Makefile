@@ -149,7 +149,7 @@ CHECKPATCH_FLAGS = --no-tree --file --terse --quiet --show-types --typedefsfile 
 CHECKPATCH_TEST_FLAGS = $(CHECKPATCH_FLAGS) --ignore SPLIT_STRING,MISSING_SPACE
 TESTS = build/test-thrift build/test-state build/test-sealing build/test-messaging build/test-pair build/test-transport build/test-media build/test-call build/test-audio build/test-media-io build/test-obs build/test-video-record build/test-ui-motion build/test-ui-pixels build/test-emoji-message build/test-ui-apng build/test-emoji build/test-ui-emoji
 TESTS += build/test-ui-image-view build/test-ui-image-overlay build/test-state-crypto build/test-offline-store
-TESTS += build/test-friends build/test-groups build/test-square build/test-ui-friends build/test-ui-read
+TESTS += build/test-friends build/test-chat-settings build/test-groups build/test-square build/test-ui-friends build/test-ui-read
 TESTS += build/test-stickers build/test-call-video
 TESTS += build/test-call-group build/test-pdtp
 TESTS += build/test-chat-lists build/test-shared-content build/test-ui-tray build/test-ui-instance
@@ -449,6 +449,7 @@ build/test-state-crypto: tests/state_crypto.c build/state_crypto.o
 build/test-offline-store: tests/offline_store.c build/offline_store.o build/state_crypto.o
 build/test-messaging: tests/messaging.c build/messaging.o build/rich_message.o build/liff_url.o
 build/test-friends: tests/friends.c build/friends.o build/thrift.o
+build/test-chat-settings: tests/chat_settings.c build/messaging.o build/friends.o build/rich_message.o build/liff_url.o build/thrift.o
 build/test-liff: tests/liff.c build/liff.o build/liff_url.o build/thrift.o
 build/test-chiptune: tests/chiptune.c build/chiptune.o
 build/test-ui-sounds: private LDFLAGS += -Wl,--wrap=SDL_OpenAudioDevice,--wrap=SDL_CloseAudioDevice,--wrap=SDL_PauseAudioDevice

@@ -159,7 +159,7 @@ Official accounts send cards described in JSON: bubbles and carousels made of bo
 
 - **Reading:** content type 22 with the card in `FLEX_JSON` (at most 64 KiB, limited nesting) and `ALT_TEXT`. The worker's `add_flex()` in `messaging.c` validates it and passes it to the UI.
 - **Drawing:** [`ui_flex.c`](../../src/ui_flex.c) builds a layout tree, measures it to the chat width (carousels wrap) and paints it. If a card can't be drawn, the alternative text is shown.
-- **Actions:** `line_flex_link_allowed()` in [`flex_asset.c`](../../src/flex_asset.c) accepts HTTPS links, LIFF links and `line://` links. They open through [the in-app browser](liff.md).
+- **Actions:** `line_flex_link_allowed()` in [`flex_asset.c`](../../src/flex_asset.c) accepts HTTPS links, LIFF links and `line://` links. They open through [the in-app browser](liff.md). Postback buttons call `sendPostback` ([messaging](messaging.md#postback-buttons)).
 
 ## Rich messages
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "friends.h"
+#include <stdio.h>
 #include <string.h>
 
 enum {
@@ -853,6 +854,145 @@ J *line_friend_rename(Line *s, J *row, const char *name, gint32 seq,
 			return fail(error,
 				    "Enter a single-line friend display name.");
 	return update_friend(s, row, SET_ALIAS, name, FALSE, seq, error);
+}
+
+/* ExtendedProfileBirthday: year "YYYY", day "MMDD", PrivacyLevelType 0/1. */
+static J *birthday_row(J *birthday)
+{
+	J *row = obj();
+	const char *year = strfield(birthday, "1"),
+		   *day = strfield(birthday, "5");
+	guint64 y = 0, md = 0;
+
+	if (year && strlen(year) == 4 &&
+	    g_ascii_string_to_unsigned(year, 10, 1900, 2100, &y, NULL))
+		json_object_object_add(row, "year",
+				       json_object_new_int((int)y));
+	if (day && strlen(day) == 4 &&
+	    g_ascii_string_to_unsigned(day, 10, 101, 1231, &md, NULL) &&
+	    md % 100 >= 1 && md % 100 <= 31 && md / 100 >= 1 &&
+	    md / 100 <= 12) {
+		json_object_object_add(row, "month",
+				       json_object_new_int((int)(md / 100)));
+		json_object_object_add(row, "day",
+				       json_object_new_int((int)(md % 100)));
+	}
+	put_bool(row, "dayPublic",
+		 json_object_get_int(field(birthday, "6")) == 0 &&
+			 field(birthday, "6"));
+	put_bool(row, "yearPublic",
+		 json_object_get_int(field(birthday, "2")) == 0 &&
+			 field(birthday, "2"));
+	return row;
+}
+
+J *line_my_birthday(Line *s, GError **error)
+{
+	g_autoptr(J) args = obj();
+
+	json_object_object_add(args, "1:i32",
+			       json_object_new_int(8)); /* USER_INITIATED */
+	g_autoptr(J) raw =
+		line_rpc(s, "/S4", "getExtendedProfile", args, error);
+	if (!raw)
+		return NULL;
+	if (!json_object_is_type(raw, json_type_object))
+		return fail(error, "LINE returned an unreadable birthday.");
+	return birthday_row(field(raw, "1"));
+}
+
+/* Digits everywhere except the dashes of "MM-DD" or "YYYY-MM-DD". */
+static gboolean date_shape(const char *date)
+{
+	size_t n = strlen(date);
+
+	if (n != 5 && n != 10)
+		return FALSE;
+	for (size_t i = 0; i < n; i++) {
+		gboolean dash = n == 5 ? i == 2 : i == 4 || i == 7;
+
+		if (dash ? date[i] != '-' : !g_ascii_isdigit(date[i]))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static gboolean valid_date(int year, int month, int day)
+{
+	return month >= 1 && month <= 12 && day >= 1 &&
+	       day <= (year ? g_date_get_days_in_month(month, year) :
+			      (month == 2 ?
+				       29 :
+				       g_date_get_days_in_month(month, 2001)));
+}
+
+/*
+ * As the app's birthday editor (qh8.b) sends it: year and day only when
+ * set, both privacy levels always, never the two *Enabled flags.
+ */
+J *line_update_birthday(Line *s, J *changes, gint32 seq, GError **error)
+{
+	const char *date = strfield(changes, "date");
+	J *day_public = field(changes, "dayPublic"),
+	  *year_public = field(changes, "yearPublic");
+	int year = 0, month = 0, day = 0;
+	gboolean empty = date && !*date;
+
+	if (seq <= 0 || !date ||
+	    !json_object_is_type(day_public, json_type_boolean) ||
+	    !json_object_is_type(year_public, json_type_boolean) ||
+	    (!empty && !date_shape(date)) ||
+	    (!empty &&
+	     !((strlen(date) == 10 &&
+		sscanf(date, "%4d-%2d-%2d", &year, &month, &day) == 3 &&
+		year >= 1900 && year <= 2100) ||
+	       (strlen(date) == 5 &&
+		sscanf(date, "%2d-%2d", &month, &day) == 2))) ||
+	    (!empty && !valid_date(year, month, day)))
+		return fail(error,
+			    "Enter your birthday as MM-DD or YYYY-MM-DD.");
+	g_autoptr(J) args = obj();
+	J *profile = obj(), *birthday = obj();
+
+	json_object_object_add(args, "1:i32", json_object_new_int(seq));
+	json_object_object_add(args, "2:i32",
+			       json_object_new_int(0)); /* BIRTHDAY */
+	json_object_object_add(args, "3:obj", profile);
+	json_object_object_add(profile, "1:obj", birthday);
+	if (year) {
+		g_autofree char *y = g_strdup_printf("%04d", year);
+
+		put_string(birthday, "1:str", y);
+	}
+	json_object_object_add(
+		birthday, "2:i32",
+		json_object_new_int(json_object_get_boolean(year_public) ? 0 :
+									   1));
+	if (!empty) {
+		g_autofree char *md = g_strdup_printf("%02d%02d", month, day);
+
+		put_string(birthday, "5:str", md);
+	}
+	json_object_object_add(
+		birthday, "6:i32",
+		json_object_new_int(json_object_get_boolean(day_public) ? 0 :
+									  1));
+	g_autoptr(J) ack = line_rpc(s, "/S4", "updateExtendedProfileAttribute",
+				    args, error);
+	if (!ack)
+		return NULL;
+	J *row = obj();
+
+	if (year)
+		json_object_object_add(row, "year", json_object_new_int(year));
+	if (!empty) {
+		json_object_object_add(row, "month",
+				       json_object_new_int(month));
+		json_object_object_add(row, "day", json_object_new_int(day));
+	}
+	put_bool(row, "dayPublic", json_object_get_boolean(day_public));
+	put_bool(row, "yearPublic", json_object_get_boolean(year_public));
+	return row;
 }
 
 J *line_own_profile(Line *s, GError **error)

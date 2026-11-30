@@ -77,6 +77,7 @@ Each `tests/<name>.c` builds to `build/test-<name>` (with a few historical names
 | `test-event-ring` | `event_ring.c` | The worker's io_uring loop behaves like `poll()` (level-triggered, timeouts, a descriptor swapped while armed), reads a signalfd record into its registered buffer, and refuses `NOP`, `OPENAT`, `CONNECT`, unregistered descriptors and other register calls; skipped where io_uring is unavailable. Built without liburing, the readiness checks run against the `poll()` fallback |
 | `test-sandbox` | `sandbox.c` | In a child process: what the worker sandbox refuses (exec, namespaces, ptrace, io_uring, clone3, BPF, terminal-typing ioctls including with high bits set, TCP listening, outside signals), that threads started earlier are covered, that threads, fork, memfds, batched UDP and outgoing TCP keep working, `LINE_DISABLE_SANDBOX=1`, applying it twice |
 | `test-friends` | `friends.c` | Lookup, add, rosters and paging, favorites, names, hide and block, requests, cards |
+| `test-chat-settings` | `messaging.c`, `friends.c` | Chat mute, hide and delete, reaction removal, postback buttons, birthday |
 | `test-groups` | `groups.c` | Create, invite preflight, members, invitations, rename, links, leave |
 | `test-stickers` | `stickers.c` | Catalog, entitlement, asset URLs, sending |
 | `test-emoji` | `emoji.c` | Catalog, pack index, manifests, asset policy |

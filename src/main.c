@@ -2821,6 +2821,52 @@ static J *square_list_hub(struct line_worker *w, GError **error)
 	return out;
 }
 
+/*
+ * Mute, hide or delete one conversation, as the chat menu of LINE's own
+ * clients does. Hide and delete name the newest message the worker has seen.
+ */
+static J *chat_setting(struct line_worker *w, const char *method,
+		       const char *chat, J *params, GError **error)
+{
+	Line *s = &w->session;
+	J *summary = g_hash_table_lookup(w->chats, chat);
+	gboolean mute = !strcmp(method, "chatMute"),
+		 hide = !strcmp(method, "chatHide");
+	const char *last = strfield(params, "last");
+	J *muted = field(params, "muted");
+
+	if (line_is_square_chat(chat) || (*chat != 'u' && *chat != 'c'))
+		return problem(error, "Choose a person or group chat.");
+	if (mute && !json_object_is_type(muted, json_type_boolean))
+		return problem(error, "Choose whether to mute this chat.");
+	if (!mute &&
+	    (!summary || !last || g_strcmp0(last, strfield(summary, "lastId"))))
+		return problem(error, "Refresh the chat list, then try again.");
+	if (w->offline)
+		return problem(error,
+			       "Reconnect to LINE to complete this action.");
+	gint32 seq = reserve_sequence(w, error);
+
+	if (!seq)
+		return NULL;
+	J *ack = mute ? line_chat_mute(s, chat, json_object_get_boolean(muted),
+				       seq, error) :
+		 hide ? line_chat_hide(s, chat, last, seq, error) :
+			line_chat_remove(s, chat, last, seq, error);
+
+	if (!ack)
+		return NULL;
+	if (mute && summary)
+		json_object_object_add(summary, "notificationDisabled",
+				       json_object_new_boolean(
+					       json_object_get_boolean(muted)));
+	else if (!mute) {
+		g_hash_table_remove(w->history_cache, chat);
+		clear_global_search(w);
+	}
+	return ack;
+}
+
 static J *square_dispatch(struct line_worker *w, const char *method, J *params,
 			  GError **error)
 {
@@ -3119,6 +3165,13 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 	}
 	if (!strcmp(method, "myProfile"))
 		return line_own_profile(s, error);
+	if (!strcmp(method, "myBirthday"))
+		return line_my_birthday(s, error);
+	if (!strcmp(method, "updateMyBirthday")) {
+		gint32 seq = reserve_sequence(w, error);
+
+		return seq ? line_update_birthday(s, params, seq, error) : NULL;
+	}
 	if (!strcmp(method, "updateMyProfile")) {
 		gint32 seq = reserve_sequence(w, error);
 		J *row = seq ? line_own_profile_update(s, params, seq, error) :
@@ -3366,6 +3419,9 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 	if (!chat || !g_hash_table_contains(w->chats, chat))
 		return problem(error,
 			       "Select a conversation from your chat list.");
+	if (!strcmp(method, "chatMute") || !strcmp(method, "chatHide") ||
+	    !strcmp(method, "chatRemove"))
+		return chat_setting(w, method, chat, params, error);
 	if (!strcmp(method, "groupMembers"))
 		return line_group_members(s, chat, error);
 	if (!strcmp(method, "mentionCandidates")) {
@@ -3546,6 +3602,18 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 	if (!strcmp(method, "forwardMessage"))
 		return forward_message(w, strfield(params, "destination"), msg,
 				       error);
+	if (!strcmp(method, "postback")) {
+		/* A button press; postbacks carry no request sequence. */
+		if (!msg || line_is_square_chat(chat))
+			return problem(error,
+				       "This button is no longer available.");
+		if (w->offline)
+			return problem(
+				error,
+				"Reconnect to LINE to complete this action.");
+		return line_send_postback(s, chat, id, msg,
+					  strfield(params, "data"), error);
+	}
 	if (!strcmp(method, "announcements"))
 		return announcement_list(w, chat, error);
 	if (!strcmp(method, "removeAnnouncement"))

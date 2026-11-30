@@ -1227,6 +1227,37 @@ static guint submit(struct ui_request *saved, const char *name, Json *args)
 	return id;
 }
 
+static guint postback_pending;
+
+/* One press, one postback: further presses wait for LINE's answer. */
+static void send_postback(Json *message, const char *data)
+{
+	const char *id = ui_string(message, "id", NULL);
+
+	if (!message || !id || !ui.selected || postback_pending)
+		return;
+	Json *p = json_object_new_object();
+
+	json_object_object_add(p, "chat", json_object_new_string(ui.selected));
+	json_object_object_add(p, "id", json_object_new_string(id));
+	json_object_object_add(p, "data", json_object_new_string(data));
+	postback_pending = 0x10000000u + (g_random_int() & 0x0fffffffu);
+	ui_rpc("postback", p, postback_pending);
+}
+
+static gboolean postback_reply(const char *method, guint tag, Json *result,
+			       const char *error)
+{
+	if (strcmp(method, "postback"))
+		return FALSE;
+	if (tag != postback_pending)
+		return TRUE;
+	postback_pending = 0;
+	if (error || !json_object_is_type(result, json_type_object))
+		ui_status(error ? error : _("LINE did not accept the button."));
+	return TRUE;
+}
+
 static guint request(enum ui_request_method method, const char *chat,
 		     const char *text)
 {
@@ -2732,7 +2763,9 @@ static void handle_reply(guint id, struct ui_request *saved, Json *result,
 	case MEDIA:
 		if (!strcmp(saved->action, "foreground"))
 			break;
-		if (!ui_liff_reply(saved->action, saved->tag, result, error) &&
+		if (!postback_reply(saved->action, saved->tag, result, error) &&
+		    !ui_lists_reply(saved->action, saved->tag, result, error) &&
+		    !ui_liff_reply(saved->action, saved->tag, result, error) &&
 		    !mention_popup_reply(saved->action, saved->tag, result,
 					 error) &&
 		    !ui_profile_reply(saved->action, saved->tag, result,
@@ -3414,6 +3447,10 @@ static void click(int x, int y)
 		}
 		const char *uri = ui_flex_link_at(x, y);
 
+		if (uri && g_str_has_prefix(uri, "postback:")) {
+			send_postback(ui_row_at(x, y), uri + 9);
+			return;
+		}
 		if (uri && (line_flex_link_allowed(uri) ||
 			    line_liff_url(uri, NULL, NULL) ||
 			    line_liff_line_scheme(uri))) {

@@ -41,6 +41,7 @@ gboolean chat_muted(struct chat_lists *lists, const char *chat,
 		    gboolean server_muted);
 gboolean chat_set_muted(struct chat_lists *lists, const char *chat,
 			gboolean muted, GError **e);
+gboolean chat_unset_muted(struct chat_lists *l, const char *chat, GError **e);
 gboolean chat_strict_muted(struct chat_lists *lists, const char *chat);
 gboolean chat_strict_mute_toggle(struct chat_lists *lists, const char *chat,
 				 GError **e);

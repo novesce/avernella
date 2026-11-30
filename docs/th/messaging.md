@@ -209,10 +209,28 @@ UI แปลงอีโมจิแต่ละตัวในฉบับร�
 
 `line_message_action()`
 
-- **รีแอ็กชัน:** `react` บน `/S4` ด้วย `{1: {1: reqSeq, 2: รหัสข้อความ (i64), 3: {1: ชนิด}}}` ชนิด: 1 none (ลบ), 2 nice, 3 love, 4 fun, 5 amazing, 6 sad, 7 omg UI ใช้ป้าย Like, Love, Laugh, Amazing, Sad และ Surprised
+- **รีแอ็กชัน:** `react` บน `/S4` ด้วย `{1: {1: reqSeq, 2: รหัสข้อความ (i64), 3: {1: ชนิด}}}` ชนิด (PredefinedReactionType): 2 nice, 3 love, 4 fun, 5 amazing, 6 sad, 7 omg UI ใช้ป้าย Like, Love, Laugh, Amazing, Sad และ Surprised
+- **ลบรีแอ็กชันของคุณ:** `cancelReaction` บน `/S4` ด้วย `{1: {1: reqSeq, 2: รหัสข้อความ (i64)}}` enum ไม่มีค่า "none" ปุ่ม **Remove reaction** ของ UI (`react` ที่มี `"reaction": "none"`) จึงมาที่นี่ รีแอ็กชันใน OpenChat ใช้ enum ของ SquareService เองซึ่ง 1 คือ UNDO
 - **ยกเลิกส่ง:** `unsendMessage` ด้วย `{1: reqSeq, 2: รหัสข้อความ}` worker อนุญาตเฉพาะข้อความของคุณเอง
 
 เมื่อ LINE ยืนยันการถอนข้อความหรือส่ง operation 64 หรือ 65 Avernella จะแทนที่ข้อความหรือสติกเกอร์ด้วยป้าย **ข้อความถูกถอน** ที่กึ่งกลาง แคชของแอปจะลบเนื้อหาเดิมและเก็บเฉพาะรหัสแชท รหัสข้อความ และเวลาส่งเดิมถ้าทราบ โดยจัดเก็บจำกัดจำนวนและผูกกับบัญชีที่เข้าสู่ระบบเพื่อป้องกันไม่ให้ประวัติที่มาช้าแสดงเนื้อหาเดิมอีกครั้ง
+
+## ปิดเสียง ซ่อน และลบแชต
+
+คลิกขวาที่แชตส่วนตัวหรือกลุ่มเพื่อใช้คำสั่งเหล่านี้ ทั้งสามทำงานบน LINE ทุกอุปกรณ์ที่ลงชื่อเข้าใช้จึงเปลี่ยนตาม หลักฐาน: [analysis/linejs-gap.md](../../analysis/linejs-gap.md)
+
+| เมธอดของ worker | RPC บน `/S4` | อาร์กิวเมนต์ |
+| --- | --- | --- |
+| `chatMute` (บุคคล) | `updateNotificationSetting` | `{1: {1: reqSeq, 2: MID ผู้ใช้, 3: mute}}` |
+| `chatMute` (กลุ่ม) | `updateChat` | `{1: {1: reqSeq, 2: {2: MID แชต, 4: notificationDisabled}, 3: 8}}` (8 = ChatAttribute NOTIFICATION_SETTING) |
+| `chatHide` | `setChatHiddenStatus` | `{1: {1: reqSeq, 2: MID แชต, 3: รหัสข้อความล่าสุด (i64), 4: true}}` |
+| `chatRemove` | `sendChatRemoved` | `{1: seq, 2: MID แชต, 3: รหัสข้อความล่าสุด (สตริง), 4: 0}` (อาร์กิวเมนต์แบบแบน session ID เป็น 0 เสมอ) |
+
+`chat_setting()` ใน `main.c` ตรวจว่าแชตอยู่ในรายการของ worker ไม่ใช่ OpenChat และสำหรับการซ่อนและลบ `last` ต้องเป็นรหัสข้อความล่าสุดที่ worker เห็นเองในแชตนั้น UI ที่ข้อมูลเก่าจะได้ "Refresh the chat list, then try again." ทุกครั้งใช้ `reserve_sequence()` ใหม่ จากนั้น message box จะรายงาน `hiddenAtMessageId` (ฟิลด์ 10) หรือ `lastRemovedMessageId` (ฟิลด์ 8) และ `line_chats()` ก็ไม่แสดงแชตอยู่แล้วตราบที่ข้อความล่าสุดไม่ใหม่กว่าค่าที่มากกว่าของทั้งสอง แชตที่ซ่อนจะกลับมาพร้อมประวัติเมื่อมีข้อความใหม่ แชตที่ลบจะกลับมาแบบว่างเพราะประวัติถึงรหัสนั้นถูกล้าง (`clearThrough`) ห้อง OpenChat ยังใช้การปิดเสียงเฉพาะเครื่องนี้
+
+## ปุ่ม postback
+
+ปุ่มใน Flex ของบอตอาจมีการกระทำ `postback` (`data` และอาจมี `text`, `displayText`, `inputOption`, `fillInText`) `ui_flex.c` ทำเครื่องหมายปุ่มแบบนี้ด้วยเป้าหมายภายใน `postback:<data>` ที่ไม่เคยถูกเปิด การคลิกส่ง `postback` พร้อมแค่แชต รหัสข้อความ และ data ครั้งละหนึ่งปุ่ม `line_send_postback()` หาการกระทำนั้นอีกครั้งใน `FLEX_JSON` ของข้อความที่เก็บไว้ตาม data ดังนั้น UI จึงแต่ง URL เองไม่ได้ และปฏิเสธข้อความของคุณเองหรือข้อความที่ไม่มีการกระทำนั้น จากนั้นสร้าง `linepostback://postback?_data=…&_text=…&_displayText=…&_io=…&_fi=…` ตามพารามิเตอร์ที่มี เข้ารหัสแบบเดียวกับ `Uri.encode()` ของ Android แล้วเรียก `sendPostback` บน `/S4` ด้วย `{2: {1: รหัสข้อความ (สตริง), 2: url, 3: MID แชต, 4: MID ผู้ส่ง}}` การเรียกนี้ไม่มี request sequence ยังไม่รองรับ postback ของตัวเลือกวันและเวลา (`/datetimepicker`)
 
 ## การแจ้งว่าอ่านแล้ว
 

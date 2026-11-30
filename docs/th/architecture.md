@@ -153,13 +153,13 @@ UI เริ่ม worker ด้วย `SDL_NO_SIGNAL_HANDLERS=1` เพื่�
 | ---- | ----- |
 | เซสชัน | `login`, `logout`, `foreground` (บอก worker ว่าหน้าต่างได้โฟกัสอยู่หรือไม่ ซึ่งเปลี่ยนความถี่ในการตรวจ) |
 | รายการแชตและประวัติ | `chats`, `history`, `olderHistory`, `markRead`, `findMessages`, `findAllMessages` |
-| การส่ง | `send`, `sendPhoto`, `sendFile` (`type` เป็น `video`, `audio` หรือไฟล์), `sendSticker`, `forwardMessage`, `react`, `unsend` |
+| การส่ง | `send`, `sendPhoto`, `sendFile` (`type` เป็น `video`, `audio` หรือไฟล์), `sendSticker`, `forwardMessage`, `react`, `unsend`, `postback`, `chatMute`, `chatHide`, `chatRemove` |
 | ประกาศ | `announcements`, `announceMessage`, `removeAnnouncement` |
 | มีเดีย | `photo`, `saveFile`, `openVideo`, `videoPoster`, `releaseMedia` |
 | รูป (เข้าคิวในเธรดรูป) | `avatar`, `emoji`, `sticker`, `flexImage` และ `photo` สำหรับข้อความสติกเกอร์ |
 | สติกเกอร์และอีโมจิ | `stickerCatalog`, `emojiCatalog` |
 | เพื่อน | `friends`, `findFriend`, `addFriend`, `friendInvite`, `openFriend`, `renameFriend`, `setFriendFavorite`, `setFriendHidden`, `setFriendBlocked`, `addRecommendation`, `friendRequests`, `acceptFriendRequest`, `declineFriendRequest` |
-| โปรไฟล์ | `myProfile`, `updateMyProfile`, `updateMyPicture`, `profileCard`, `openProfileChat`, `addProfileFriend`, `setProfileBlocked` |
+| โปรไฟล์ | `myProfile`, `updateMyProfile`, `myBirthday`, `updateMyBirthday`, `updateMyPicture`, `profileCard`, `openProfileChat`, `addProfileFriend`, `setProfileBlocked` |
 | กลุ่ม | `createGroup`, `groupMembers`, `inviteGroup`, `removeGroupMember`, `cancelGroupInvite`, `renameGroup`, `leaveGroup`, `groupLink`, `setGroupLink`, `renewGroupLink`, `groupInvitations`, `joinGroup`, `declineGroup` |
 | เนื้อหาที่แชร์ | `sharedList`, `sharedPost`, `sharedPhotos`, `sharedPhoto` |
 | แอป LINE | `liffView` |

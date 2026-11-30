@@ -4,6 +4,7 @@
 #include "ui_theme.h"
 #include "ui_sounds.h"
 #include "ui_motion.h"
+#include "ui_friends.h"
 #include <string.h>
 
 enum pane {
@@ -14,7 +15,8 @@ enum pane {
 	CREATE,
 	RENAME,
 	REMOVE,
-	CAPTURE
+	CAPTURE,
+	FORGET
 };
 
 enum action {
@@ -26,6 +28,8 @@ enum action {
 	PIN,
 	MUTE,
 	STRICT_MUTE,
+	HIDE,
+	FORGET_CHAT,
 	PREF,
 	ALERT,
 	BIND
@@ -43,7 +47,8 @@ static struct {
 	GPtrArray *rows;
 	int first, cursor, binding;
 	gboolean server_muted;
-	char *chat, *name, *note;
+	guint pending;
+	char *chat, *name, *note, *last;
 	Editor edit;
 	Rect box, rows_box, close, submit, edit_box;
 } panel;
@@ -75,6 +80,8 @@ static void clear_panel(void)
 	g_clear_pointer(&panel.chat, g_free);
 	g_clear_pointer(&panel.name, g_free);
 	g_clear_pointer(&panel.note, g_free);
+	g_clear_pointer(&panel.last, g_free);
+	panel.pending = 0;
 	if (panel.edit.value)
 		g_string_free(panel.edit.value, TRUE);
 	panel.edit = (Editor){ 0 };
@@ -240,6 +247,23 @@ static void add(enum action what, const char *label, const char *key, int cmd)
 	g_ptr_array_add(panel.rows, row);
 }
 
+/* People and groups keep their settings on LINE; OpenChats stay local. */
+static gboolean server_chat(const char *chat)
+{
+	return chat && (*chat == 'u' || *chat == 'c') && strlen(chat) == 33;
+}
+
+static void chat_request(const char *method, Json *params)
+{
+	static guint serial;
+
+	json_object_object_add(params, "chat",
+			       json_object_new_string(panel.chat));
+	panel.pending = 0x20000000u + (++serial & 0x0fffffffu);
+	ui_rpc(method, params, panel.pending);
+	ui.dirty = TRUE;
+}
+
 static void choices(void)
 {
 	g_clear_pointer(&panel.rows, g_ptr_array_unref);
@@ -281,6 +305,10 @@ static void choices(void)
 				    _("Strict mute · On") :
 				    _("Strict mute · Off"),
 			    NULL, 0);
+		if (server_chat(panel.chat) && panel.last) {
+			add(HIDE, _("Hide chat"), NULL, 0);
+			add(FORGET_CHAT, _("Delete chat…"), NULL, 0);
+		}
 	}
 	Json *folders = chat_folders(panel.store);
 
@@ -364,6 +392,19 @@ static void activate(struct choice *c)
 		return;
 	}
 	case MUTE:
+		if (server_chat(panel.chat)) {
+			Json *p = json_object_new_object();
+
+			if (panel.pending)
+				return;
+			json_object_object_add(
+				p, "muted",
+				json_object_new_boolean(
+					!chat_muted(panel.store, panel.chat,
+						    panel.server_muted)));
+			chat_request("chatMute", p);
+			return;
+		}
 		chat_set_muted(panel.store, panel.chat,
 			       !chat_muted(panel.store, panel.chat,
 					   panel.server_muted),
@@ -388,6 +429,18 @@ static void activate(struct choice *c)
 			choices();
 			ui_refilter_chats();
 		}
+		return;
+	case HIDE:
+		if (!panel.pending) {
+			Json *p = json_object_new_object();
+
+			json_object_object_add(
+				p, "last", json_object_new_string(panel.last));
+			chat_request("chatHide", p);
+		}
+		return;
+	case FORGET_CHAT:
+		show(FORGET);
 		return;
 	case EDIT:
 	case NEW:
@@ -423,6 +476,16 @@ static void accept(void)
 	g_autoptr(GError) e = NULL;
 	const char *view = chat_current_view(panel.store);
 
+	if (panel.pane == FORGET) {
+		if (!panel.pending && panel.last) {
+			Json *p = json_object_new_object();
+
+			json_object_object_add(
+				p, "last", json_object_new_string(panel.last));
+			chat_request("chatRemove", p);
+		}
+		return;
+	}
 	if (panel.pane == REMOVE)
 		chat_folder_set(panel.store, view + 7, NULL, NULL, &e);
 	else if (editor())
@@ -452,7 +515,7 @@ static void back(void)
 {
 	if (panel.pane == CAPTURE)
 		show(PREFS);
-	else if (editor() || panel.pane == REMOVE)
+	else if (editor() || panel.pane == REMOVE || panel.pane == FORGET)
 		show(panel.chat ? ORGANIZE : VIEWS);
 	else if (panel.pane == PREFS)
 		show(VIEWS);
@@ -537,6 +600,8 @@ static void organize(Json *row)
 	panel.name = g_strdup(ui_string(row, "name", "Chat"));
 	panel.server_muted =
 		json_object_get_boolean(ui_field(row, "notificationDisabled"));
+	g_free(panel.last);
+	panel.last = g_strdup(ui_string(row, "lastId", NULL));
 	show(ORGANIZE);
 }
 
@@ -689,6 +754,7 @@ void ui_lists_draw(void)
 			    panel.pane == CREATE   ? _("New folder") :
 			    panel.pane == RENAME   ? _("Rename folder") :
 			    panel.pane == REMOVE   ? _("Delete folder?") :
+			    panel.pane == FORGET   ? _("Delete this chat?") :
 						     _("Chat folders");
 	ui_draw_label(title, (Rect){ x + 16, y + 17, w - 105, 34 }, 21, 650,
 		      ink, FALSE);
@@ -698,12 +764,15 @@ void ui_lists_draw(void)
 			       _("Done") :
 			       _("Back"),
 		       FALSE);
-	if (editor() || panel.pane == REMOVE || panel.pane == CAPTURE) {
+	if (editor() || panel.pane == REMOVE || panel.pane == FORGET ||
+	    panel.pane == CAPTURE) {
 		const char *label =
 			editor() ?
 				_("Folder name") :
 			panel.pane == REMOVE ?
 				_("Chats in this folder will stay in All chats.") :
+			panel.pane == FORGET ?
+				_("This deletes the chat history on all your devices. The other people keep theirs.") :
 				_(commands[panel.binding]);
 		ui_draw_label(label, (Rect){ x + 18, y + 73, w - 36, 48 }, 15,
 			      500, ink, TRUE);
@@ -720,7 +789,11 @@ void ui_lists_draw(void)
 				(Rect){ x + w - 122, y + h - 55, 106, 38 };
 			ui_draw_button(
 				panel.submit,
-				panel.pane == REMOVE ? _("Delete folder") :
+				panel.pane == REMOVE ?
+					_("Delete folder") :
+				panel.pane == FORGET ?
+					(panel.pending ? _("Deleting…") :
+							 _("Delete chat")) :
 				panel.pane == CREATE ? _("Create folder") :
 						       _("Save name"),
 				TRUE);
@@ -833,4 +906,48 @@ void ui_lists_open_preferences(void)
 		g_clear_pointer(&panel.chat, g_free);
 		show(PREFS);
 	}
+}
+
+gboolean ui_lists_reply(const char *method, guint tag, Json *result,
+			const char *error)
+{
+	gboolean mute = !strcmp(method, "chatMute"),
+		 hide = !strcmp(method, "chatHide"),
+		 forget = !strcmp(method, "chatRemove");
+
+	if (!mute && !hide && !forget)
+		return FALSE;
+	if (!tag || tag != panel.pending)
+		return TRUE;
+	panel.pending = 0;
+	ui.dirty = TRUE;
+	if (error || !json_object_is_type(result, json_type_object)) {
+		g_free(panel.note);
+		panel.note = g_strdup(
+			error ? error : _("LINE did not accept the change."));
+		if (!ui_lists_active())
+			ui_status(panel.note);
+		return TRUE;
+	}
+	if (mute) {
+		gboolean muted = json_object_get_boolean(
+			ui_field(result, "notificationDisabled"));
+		g_autoptr(GError) e = NULL;
+
+		/* LINE's setting now decides, on every device. */
+		panel.server_muted = muted;
+		chat_unset_muted(panel.store, panel.chat, &e);
+		ui_update_friend_chat(result);
+		if (report(e)) {
+			choices();
+			ui_forget_rail();
+		}
+		return TRUE;
+	}
+	ui_status(
+		hide ? _("Chat hidden. It comes back with the next message.") :
+		       _("Chat deleted."));
+	close_panel();
+	ui_refresh();
+	return TRUE;
 }

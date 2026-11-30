@@ -158,10 +158,19 @@ static char *link_url(const char *url)
 	return line_liff_url(url, NULL, NULL) ? g_strdup(url) : https_url(url);
 }
 
+/*
+ * A postback button gets an internal "postback:" target that is never opened.
+ * The worker finds the action again in the message by its data.
+ */
 static char *action_uri(Json *node)
 {
 	Json *action = field(node, "action");
+	const char *data = string(action, "data");
 
+	if (is(string(action, "type"), "postback"))
+		return data && *data && strlen(data) <= 300 ?
+			       g_strconcat("postback:", data, NULL) :
+			       NULL;
 	return is(string(action, "type"), "uri") ?
 		       link_url(string(action, "uri")) :
 		       NULL;

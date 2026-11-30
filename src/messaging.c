@@ -2119,10 +2119,22 @@ J *line_message_action(Line *s, const char *id, const char *reaction,
 		return NULL;
 	}
 	g_autoptr(J) args = obj();
-	if (reaction) {
-		static const char *const names[] = { "none", "nice",	"love",
-						     "fun",  "amazing", "sad",
-						     "omg" };
+	const char *method = "unsendMessage";
+
+	if (reaction && !strcmp(reaction, "none")) {
+		/*
+		 * PredefinedReactionType has no "none" value. The app removes
+		 * a reaction with cancelReaction(CancelReactionRequest).
+		 */
+		J *req = obj();
+
+		put(args, "1:obj", req);
+		number(req, "1:i32", ++s->seq);
+		number(req, "2:i64", numeric);
+		method = "cancelReaction";
+	} else if (reaction) {
+		static const char *const names[] = { "nice",	"love", "fun",
+						     "amazing", "sad",	"omg" };
 		guint i = 0;
 
 		while (i < G_N_ELEMENTS(names) && strcmp(reaction, names[i]))
@@ -2138,18 +2150,231 @@ J *line_message_action(Line *s, const char *id, const char *reaction,
 		number(req, "1:i32", ++s->seq);
 		number(req, "2:i64", numeric);
 		put(req, "3:obj", kind);
-		number(kind, "1:i32", i + 1);
+		/* NICE is 2 in PredefinedReactionType. */
+		number(kind, "1:i32", i + 2);
+		method = "react";
 	} else {
 		number(args, "1:i32", ++s->seq);
 		put(args, "2:str", string(id));
 	}
-	g_autoptr(J) ack = line_rpc(
-		s, "/S4", reaction ? "react" : "unsendMessage", args, error);
+	g_autoptr(J) ack = line_rpc(s, "/S4", method, args, error);
 	if (!ack)
 		return NULL;
 	J *out = obj();
 
 	put(out, "id", string(id));
+	return out;
+}
+
+static gboolean decimal_message_id(const char *id, guint64 *out)
+{
+	return id &&
+	       g_ascii_string_to_unsigned(id, 10, 1, G_MAXINT64, out, NULL);
+}
+
+/*
+ * The app mutes a one-to-one chat with updateNotificationSetting and a group
+ * with updateChat(NOTIFICATION_SETTING); both reach every signed-in device.
+ */
+J *line_chat_mute(Line *s, const char *chat, gboolean mute, gint32 seq,
+		  GError **error)
+{
+	if (seq <= 0 || !talk_id(chat) || (*chat != 'u' && *chat != 'c') ||
+	    !g_strcmp0(chat, s->mid)) {
+		g_set_error_literal(error, LINE_ERROR, 1,
+				    "Choose a chat or group to mute.");
+		return NULL;
+	}
+	g_autoptr(J) args = obj();
+	J *req = obj();
+	const char *method;
+
+	put(args, "1:obj", req);
+	number(req, "1:i32", seq);
+	if (*chat == 'u') {
+		method = "updateNotificationSetting";
+		put(req, "2:str", string(chat));
+		boolean(req, "3:bool", mute);
+	} else {
+		J *row = obj();
+
+		method = "updateChat";
+		put(req, "2:obj", row);
+		put(row, "2:str", string(chat));
+		boolean(row, "4:bool", mute);
+		number(req, "3:i32",
+		       8); /* ChatAttribute NOTIFICATION_SETTING */
+	}
+	g_autoptr(J) ack = line_rpc(s, "/S4", method, args, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+
+	put(out, "id", string(chat));
+	boolean(out, "notificationDisabled", mute);
+	return out;
+}
+
+/* Hidden until a message newer than last arrives (hiddenAtMessageId). */
+J *line_chat_hide(Line *s, const char *chat, const char *last, gint32 seq,
+		  GError **error)
+{
+	guint64 numeric;
+
+	if (seq <= 0 || !talk_id(chat) || !decimal_message_id(last, &numeric)) {
+		g_set_error_literal(error, LINE_ERROR, 1,
+				    "Choose a chat with messages to hide.");
+		return NULL;
+	}
+	g_autoptr(J) args = obj();
+	J *req = obj();
+
+	put(args, "1:obj", req);
+	number(req, "1:i32", seq);
+	put(req, "2:str", string(chat));
+	number(req, "3:i64", (gint64)numeric);
+	boolean(req, "4:bool", TRUE);
+	g_autoptr(J) ack =
+		line_rpc(s, "/S4", "setChatHiddenStatus", args, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+
+	put(out, "id", string(chat));
+	return out;
+}
+
+/*
+ * sendChatRemoved clears the chat's history up to last on every device
+ * (lastRemovedMessageId). Its arguments are flat; sessionId is always 0.
+ */
+J *line_chat_remove(Line *s, const char *chat, const char *last, gint32 seq,
+		    GError **error)
+{
+	guint64 numeric;
+
+	if (seq <= 0 || !talk_id(chat) || !decimal_message_id(last, &numeric)) {
+		g_set_error_literal(error, LINE_ERROR, 1,
+				    "Choose a chat with messages to delete.");
+		return NULL;
+	}
+	g_autoptr(J) args = obj();
+
+	number(args, "1:i32", seq);
+	put(args, "2:str", string(chat));
+	put(args, "3:str", string(last));
+	json_object_object_add(args, "4:byte", json_object_new_int(0));
+	g_autoptr(J) ack = line_rpc(s, "/S4", "sendChatRemoved", args, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+
+	put(out, "id", string(chat));
+	number(out, "clearThrough", (gint64)numeric);
+	return out;
+}
+
+/* Finds the postback action whose data matches, anywhere in the card. */
+static J *postback_action(J *node, const char *data, int depth)
+{
+	if (depth > FLEX_DEPTH || !node)
+		return NULL;
+	if (json_object_is_type(node, json_type_array)) {
+		for (size_t i = 0; i < length(node); i++) {
+			J *hit = postback_action(at(node, i), data, depth + 1);
+
+			if (hit)
+				return hit;
+		}
+		return NULL;
+	}
+	if (!json_object_is_type(node, json_type_object))
+		return NULL;
+	if (!g_strcmp0(exact_text(node, "type"), "postback") &&
+	    !g_strcmp0(exact_text(node, "data"), data))
+		return node;
+	json_object_object_foreach(node, key, value) {
+		(void)key;
+		J *hit = postback_action(value, data, depth + 1);
+
+		if (hit)
+			return hit;
+	}
+	return NULL;
+}
+
+static void postback_query(GString *url, const char *name, const char *value)
+{
+	if (!value)
+		return;
+	/* Android's Uri.encode() keeps these marks too. */
+	g_autofree char *escaped = g_uri_escape_string(value, "!'()*", FALSE);
+
+	g_string_append_printf(url, "%c%s=%s",
+			       strchr(url->str, '?') ? '&' : '?', name,
+			       escaped);
+}
+
+/*
+ * A bot's Flex button with a postback action, as LINE's PostbackUrlHandler
+ * sends it: a linepostback://postback URL built only from the action in the
+ * message the worker holds, never from the UI.
+ */
+J *line_send_postback(Line *s, const char *chat, const char *id, J *message,
+		      const char *data, GError **error)
+{
+	g_autoptr(J) card = metadata_object(field(message, "18"), "FLEX_JSON",
+					    FLEX_JSON_LIMIT, FLEX_DEPTH);
+	guint64 numeric;
+	const char *origin = exact_text(message, "1");
+	J *action = data && *data && strlen(data) <= 300 ?
+			    postback_action(card, data, 0) :
+			    NULL;
+
+	if (!talk_id(chat) || !decimal_message_id(id, &numeric) ||
+	    !talk_id(origin) || *origin != 'u' || !g_strcmp0(origin, s->mid) ||
+	    !action) {
+		g_set_error_literal(error, LINE_ERROR, 1,
+				    "This button is no longer available.");
+		return NULL;
+	}
+	g_autoptr(GString) url = g_string_new("linepostback://postback");
+	static const char *const keys[][2] = {
+		{ "_data", "data" },
+		{ "_text", "text" },
+		{ "_displayText", "displayText" },
+		{ "_io", "inputOption" },
+		{ "_fi", "fillInText" },
+	};
+
+	for (guint i = 0; i < G_N_ELEMENTS(keys); i++) {
+		const char *value = exact_text(action, keys[i][1]);
+
+		if (value &&
+		    (strlen(value) > 1000 || !g_utf8_validate(value, -1, NULL)))
+			value = NULL;
+		postback_query(url, keys[i][0], value);
+	}
+	g_autoptr(J) args = obj();
+	J *req = obj();
+
+	put(args, "2:obj", req);
+	put(req, "1:str", string(id));
+	put(req, "2:str", string(url->str));
+	put(req, "3:str", string(chat));
+	put(req, "4:str", string(origin));
+	g_autoptr(J) ack = line_rpc(s, "/S4", "sendPostback", args, error);
+	if (!ack)
+		return NULL;
+	J *out = obj();
+
+	put(out, "id", string(id));
+	const char *shown = exact_text(action, "displayText");
+
+	if (!shown)
+		shown = exact_text(action, "text");
+	if (shown && g_utf8_validate(shown, -1, NULL))
+		put(out, "displayText", string(shown));
 	return out;
 }
 

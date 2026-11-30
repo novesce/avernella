@@ -158,7 +158,7 @@ URL ของภาพคือ `https://stickershop.line-scdn.net/stickershop/v
 
 - **การอ่าน:** ชนิดเนื้อหา 22 การ์ดอยู่ใน `FLEX_JSON` (ไม่เกิน 64 KiB ซ้อนได้จำกัด) และ `ALT_TEXT` `add_flex()` ของ worker ใน `messaging.c` ตรวจแล้วส่งต่อให้ UI
 - **การวาด:** [`ui_flex.c`](../../src/ui_flex.c) สร้างต้นไม้การจัดวาง วัดให้พอดีความกว้างของแชต (carousel ตัดขึ้นบรรทัดใหม่) แล้ววาด ถ้าวาดการ์ดไม่ได้จะแสดงข้อความแทน
-- **การกระทำ:** `line_flex_link_allowed()` ใน [`flex_asset.c`](../../src/flex_asset.c) ยอมรับลิงก์ HTTPS ลิงก์ LIFF และลิงก์ `line://` ซึ่งเปิดผ่าน [เบราว์เซอร์ในแอป](liff.md)
+- **การกระทำ:** `line_flex_link_allowed()` ใน [`flex_asset.c`](../../src/flex_asset.c) ยอมรับลิงก์ HTTPS ลิงก์ LIFF และลิงก์ `line://` ซึ่งเปิดผ่าน [เบราว์เซอร์ในแอป](liff.md) ปุ่ม postback เรียก `sendPostback` ([การส่งข้อความ](messaging.md#ปุ่ม-postback))
 
 ## Rich message
 

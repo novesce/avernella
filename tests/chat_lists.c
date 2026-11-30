@@ -138,6 +138,14 @@ static void mute_and_motion(void)
 	g_assert_true(chat_motion_set(s, -1, &e));
 	g_assert_true(chat_muted(s, CHAT, FALSE));
 	g_assert_false(chat_muted(s, room, TRUE));
+	/* After a server-side mute, LINE's setting decides again. */
+	g_assert_true(chat_unset_muted(s, CHAT, &e));
+	g_assert_false(chat_muted(s, CHAT, FALSE));
+	g_assert_true(chat_muted(s, CHAT, TRUE));
+	g_assert_true(chat_unset_muted(s, CHAT, &e));
+	g_assert_false(chat_unset_muted(s, "../other", &e));
+	g_clear_error(&e);
+	g_assert_true(chat_set_muted(s, CHAT, TRUE, &e));
 	g_assert_cmpint(chat_motion(s), ==, -1);
 	chat_lists_free(s);
 	g_autofree char *file = settings_file(USER);

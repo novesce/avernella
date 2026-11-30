@@ -71,6 +71,14 @@ J *line_history_older_since(Line *s, const char *chat, J *boundary,
 			    gboolean *more, GError **error);
 J *line_message_action(Line *s, const char *id, const char *reaction,
 		       GError **error);
+J *line_chat_mute(Line *s, const char *chat, gboolean mute, gint32 seq,
+		  GError **error);
+J *line_chat_hide(Line *s, const char *chat, const char *last, gint32 seq,
+		  GError **error);
+J *line_send_postback(Line *s, const char *chat, const char *id, J *message,
+		      const char *data, GError **error);
+J *line_chat_remove(Line *s, const char *chat, const char *last, gint32 seq,
+		    GError **error);
 gboolean line_unsend_operation(J *op, const char **chat, const char **id);
 void line_remember_unsent(J *ids, const char *id, gint64 time);
 void line_redact_unsent(J *ids, J *rows, J *raw, guint64 cleared,

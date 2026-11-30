@@ -27,3 +27,5 @@ gint64 ui_chat_unread(Json *row);
 gboolean ui_motion_save(int reduce);
 void ui_lists_open_preferences(void);
 void ui_refilter_chats(void);
+gboolean ui_lists_reply(const char *method, guint tag, Json *result,
+			const char *error);
