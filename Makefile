@@ -14,7 +14,7 @@ endif
 ifeq ($(origin CC),default)
 CC = gcc
 endif
-PKGS = sdl2 pangocairo glib-2.0 libqrencode json-c libcurl libcrypto libturbojpeg libpng libwebp opus libsrtp2 gio-2.0 gio-unix-2.0 wayland-client zlib vpx libpipewire-0.3 rnnoise libseccomp
+PKGS = sdl2 pangocairo fontconfig glib-2.0 libqrencode json-c libcurl libcrypto libturbojpeg libpng libwebp opus libsrtp2 gio-2.0 gio-unix-2.0 wayland-client zlib vpx libpipewire-0.3 rnnoise libseccomp
 KEYRING ?= auto
 ifeq ($(KEYRING),auto)
 HAVE_KEYRING := $(shell pkg-config --exists libsecret-1 && echo 1)
@@ -109,7 +109,7 @@ SOURCES += call_vp8_jetson
 endif
 SOURCES += chat_lists shared_content ui_chat_lists ui_chat_tools ui_shared_content ui_notifications screenshot
 SOURCES += ui_instance ui_tray ui_window file_chooser ui_logo video_play talk_sync flex_asset ui_flex qr_scan profile_image ui_profile rich_message clipboard_paste
-SOURCES += liff liff_url ui_liff chiptune ui_sounds ui_memory call_denoise ui_gpu_scroll ui_gpu ui_theme ui_lang
+SOURCES += liff liff_url ui_liff chiptune ui_sounds ui_memory call_denoise ui_gpu_scroll ui_gpu ui_theme ui_font ui_lang
 # The in-app media player plays through libmpv, opened with dlopen() when
 # the first video plays: only its headers are needed to build. Where
 # libmpv.so.2 is missing at run time, or without the headers, video
@@ -248,6 +248,8 @@ PREFIX ?= /usr/local
 BINDIR = $(PREFIX)/bin
 LIBEXECDIR = $(PREFIX)/lib/avernella
 DATADIR = $(PREFIX)/share
+# The UI looks for its bundled font in ../share/avernella/fonts beside itself.
+FONTDIR = $(DATADIR)/avernella/fonts
 
 install:
 	@test -x avernella || { echo "Run make before make install." >&2; exit 1; }
@@ -259,6 +261,8 @@ install:
 	install -Dm644 data/avernella.png "$(DESTDIR)$(DATADIR)/icons/hicolor/256x256/apps/avernella.png"
 	install -Dm644 data/avernella-mark.png "$(DESTDIR)$(DATADIR)/icons/hicolor/64x64/apps/avernella.png"
 	$(RM) "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/avernella.svg"
+	install -Dm644 data/fonts/GoogleSans.ttf "$(DESTDIR)$(FONTDIR)/GoogleSans.ttf"
+	install -Dm644 data/fonts/OFL.txt "$(DESTDIR)$(FONTDIR)/OFL.txt"
 
 uninstall:
 	rm -f "$(DESTDIR)$(LIBEXECDIR)/avernella-vulkan.so"
@@ -267,6 +271,8 @@ uninstall:
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/256x256/apps/avernella.png" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/64x64/apps/avernella.png" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/avernella.svg"
+	rm -f "$(DESTDIR)$(FONTDIR)/GoogleSans.ttf" "$(DESTDIR)$(FONTDIR)/OFL.txt"
+	rmdir "$(DESTDIR)$(FONTDIR)" "$(DESTDIR)$(DATADIR)/avernella" 2>/dev/null || true
 	rmdir "$(DESTDIR)$(LIBEXECDIR)" 2>/dev/null || true
 
 build:
@@ -495,7 +501,7 @@ build/test-ui-liff: tests/ui_liff.c build/ui_liff.o build/liff_url.o build/memor
 build/test-ui-worker-stop: private LDFLAGS += -Wl,--wrap=SDL_PollEvent,--wrap=waitpid
 build/test-ui-worker-stop: tests/ui_worker_stop.c build/ui_gpu.o build/tune.o build/memory.o
 build/test-monitor-picker: private LDFLAGS += -Wl,--wrap=SDL_WaitEvent
-build/test-monitor-picker: tests/monitor_picker.c build/monitor_picker.o build/ui_monitor_picker.o build/ui_theme.o $(UI_LANG_OBJECTS)
+build/test-monitor-picker: tests/monitor_picker.c build/monitor_picker.o build/ui_monitor_picker.o build/ui_theme.o build/ui_font.o $(UI_LANG_OBJECTS)
 build/test-screencast-cinnamon: tests/screencast_cinnamon.c build/screencast_cinnamon.o build/memory.o
 build/test-ui-scroll-scene: tests/ui_scroll_scene.c build/tune.o build/memory.o
 build/test-ui-scroll-scene: private LDFLAGS += -Wl,--wrap=g_get_monotonic_time
@@ -508,7 +514,7 @@ build/media_player.o build/test-media-player: private CPPFLAGS += $(shell pkg-co
 build/test-media-player: tests/media_player.c build/media_player.o build/camera_pixels.o build/memory.o
 avernella $(UI_FIXTURE_TARGETS): build/media_player.o
 endif
-$(UI_FIXTURE_TARGETS): build/ui.o build/gpu_health.o build/ui_draw.o build/ui_media.o build/video_record.o build/ui_motion.o build/ui_pixels.o build/ui_emoji.o build/ui_apng.o build/ui_friends.o build/ui_groups.o build/ui_openchat.o build/ui_find.o
+$(UI_FIXTURE_TARGETS): build/ui.o build/gpu_health.o build/ui_draw.o build/ui_media.o build/video_record.o build/ui_motion.o build/ui_pixels.o build/ui_emoji.o build/ui_apng.o build/ui_friends.o build/ui_groups.o build/ui_openchat.o build/ui_find.o build/ui_font.o
 $(UI_FIXTURE_TARGETS): build/video_poster.o build/ui_chat_lists.o build/chat_lists.o build/ui_chat_tools.o build/ui_shared_content.o build/ui_notifications.o build/ui_tray.o build/ui_instance.o build/video_play.o build/ui_flex.o build/flex_asset.o build/qr_scan.o
 $(filter-out build/test-ui-scroll-scene,$(UI_FIXTURE_TARGETS)): build/screenshot.o
 $(UI_FIXTURE_TARGETS): build/ui_image_view.o build/camera_pixels.o build/media_io.o build/ui_profile.o build/clipboard_paste.o build/ui_liff.o build/liff_url.o

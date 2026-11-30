@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "monitor_picker.h"
+#include "ui_font.h"
 #include "ui_lang.h"
 #include "ui_theme.h"
 #include <SDL.h>
@@ -38,7 +39,7 @@ static void label(cairo_t *cr, const char *text, int x, int y, int width,
 {
 	g_autoptr(PangoLayout) layout = pango_cairo_create_layout(cr);
 	g_autoptr(PangoFontDescription) font =
-		pango_font_description_from_string("Sans");
+		pango_font_description_from_string(UI_FONT_FAMILY);
 
 	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
 	pango_layout_set_font_description(layout, font);
@@ -244,6 +245,7 @@ int ui_pick_share_monitor(int count, char **labels)
 		return 1;
 	ui_lang_init();
 	ui_theme_init();
+	ui_font_init();
 	SDL_SetHintWithPriority(SDL_HINT_NO_SIGNAL_HANDLERS, "1",
 				SDL_HINT_OVERRIDE);
 	SDL_SetHint("SDL_APP_ID", "avernella");

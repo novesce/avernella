@@ -15,6 +15,7 @@ These are the `pkg-config` packages in `PKGS` at the top of the [Makefile](../..
 | `sdl2` (sdl2-compat on SDL3 is preferred) | Window, input, audio, clipboard |
 | `wayland-client` and `wayland-protocols` plus `wayland-scanner` | Portal window parenting and tray activation |
 | `pangocairo` | Drawing (Cairo) and text layout (Pango), including Thai and emoji |
+| `fontconfig` | Registering the bundled Google Sans font at start-up |
 | `glib-2.0`, `gio-2.0`, `gio-unix-2.0` | Containers, threads, D-Bus (tray, notifications, portals) |
 | `json-c` | All structured data, including the Thrift bridge |
 | `libcurl` | HTTPS with HTTP/2 |
@@ -172,8 +173,9 @@ make install PREFIX=$HOME/.local     # for one user, without root
 | `avernella-vulkan.so`, `avernella-liff`, `avernella-liff-gtk` (whichever exist) | `$(PREFIX)/lib/avernella/` |
 | `data/avernella.desktop` | `$(PREFIX)/share/applications/` |
 | `data/avernella.png`, `data/avernella-mark.png` | the hicolor icon theme at 256 px and 64 px |
+| `data/fonts/GoogleSans.ttf`, `data/fonts/OFL.txt` | `$(PREFIX)/share/avernella/fonts/` |
 
-The client finds its helpers at run time, beside its own executable or in `../lib/avernella` relative to it (by reading `/proc/self/exe`), so any `PREFIX` works without rebuilding. `DESTDIR` is honored for packaging. The window's app ID is `avernella`, which desktops match to the `.desktop` file.
+The client finds its helpers at run time, beside its own executable or in `../lib/avernella` relative to it (by reading `/proc/self/exe`), so any `PREFIX` works without rebuilding. It finds its font the same way, in `data/fonts` beside the executable in a build tree or in `../share/avernella/fonts` once installed ([the UI font](ui.md#the-ui-font)). `DESTDIR` is honored for packaging. The window's app ID is `avernella`, which desktops match to the `.desktop` file.
 
 Arch Linux and CachyOS users can install the prebuilt [avernella-bin](https://aur.archlinux.org/packages/avernella-bin) package from the AUR.
 

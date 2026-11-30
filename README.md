@@ -249,6 +249,8 @@ Avernella is released under the GNU General Public License, version 3 or (at you
 
 The microphone noise suppression loop in `src/call_denoise.c` adapts the Telegram tgcalls group-call post-processor under the GNU Lesser General Public License version 3. [Telegram source](https://github.com/TelegramMessenger/tgcalls/blob/690e8150f36ce6d7144cc11aa12217a31f1f3e5d/tgcalls/group/GroupAudioCapturePostProcessor.cpp) · [tgcalls license](analysis/tgcalls-LICENSE)
 
+The UI font, Google Sans, is bundled in `data/fonts` under the SIL Open Font License 1.1. "Google Sans" is a trademark of Google LLC, which does not endorse Avernella. [Font notes](data/fonts/README.md) · [OFL](data/fonts/OFL.txt)
+
 If you redistribute a linked executable, review the terms for your system libraries. The default build links to OpenSSL 3, which uses the Apache License 2.0, a license compatible with GPL version 3. [OpenSSL license](https://openssl-library.org/source/license/index.html) · [GPL compatibility](https://www.gnu.org/licenses/license-list.html#apache2)
 
 ## Verification on CachyOS x86-64

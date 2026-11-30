@@ -6,7 +6,7 @@ Name:           avernella
 Version:        0.1
 Release:        %{?snapshot:0.%{snapshot}.}1%{?dist}
 Summary:        Native Linux desktop client compatible with LINE
-License:        GPL-3.0-or-later AND MIT AND BSD-3-Clause
+License:        GPL-3.0-or-later AND MIT AND BSD-3-Clause AND OFL-1.1
 URL:            https://github.com/novesce/avernella
 Source0:        %{name}-%{version}.tar.gz
 
@@ -93,3 +93,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/avernella.desktop
 %{_datadir}/applications/avernella.desktop
 %{_datadir}/icons/hicolor/256x256/apps/avernella.png
 %{_datadir}/icons/hicolor/64x64/apps/avernella.png
+%dir %{_datadir}/avernella
+%dir %{_datadir}/avernella/fonts
+%{_datadir}/avernella/fonts/GoogleSans.ttf
+%license %{_datadir}/avernella/fonts/OFL.txt

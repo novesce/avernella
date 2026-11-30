@@ -15,6 +15,7 @@
 | `sdl2` (แนะนำ sdl2-compat บน SDL3) | หน้าต่าง อินพุต เสียง คลิปบอร์ด |
 | `wayland-client` และ `wayland-protocols` พร้อม `wayland-scanner` | ผูกกล่องโต้ตอบ portal กับหน้าต่าง และเปิดหน้าต่างจากไอคอนถาดระบบ |
 | `pangocairo` | การวาด (Cairo) และจัดวางข้อความ (Pango) รวมถึงภาษาไทยและอีโมจิ |
+| `fontconfig` | ลงทะเบียนฟอนต์ Google Sans ที่แถมมากับแอปตอนเริ่มทำงาน |
 | `glib-2.0`, `gio-2.0`, `gio-unix-2.0` | โครงสร้างข้อมูล เธรด D-Bus (tray การแจ้งเตือน portal) |
 | `json-c` | ข้อมูลที่มีโครงสร้างทั้งหมด รวมถึงตัวเชื่อม Thrift |
 | `libcurl` | HTTPS พร้อม HTTP/2 |
@@ -172,8 +173,9 @@ make install PREFIX=$HOME/.local     # ติดตั้งเฉพาะผ�
 | `avernella-vulkan.so`, `avernella-liff`, `avernella-liff-gtk` (ตัวที่มี) | `$(PREFIX)/lib/avernella/` |
 | `data/avernella.desktop` | `$(PREFIX)/share/applications/` |
 | `data/avernella.png`, `data/avernella-mark.png` | ธีมไอคอน hicolor ขนาด 256 px และ 64 px |
+| `data/fonts/GoogleSans.ttf`, `data/fonts/OFL.txt` | `$(PREFIX)/share/avernella/fonts/` |
 
-ตอนรัน ไคลเอนต์หาโปรแกรมเสริมข้าง ๆ ไฟล์ตัวเอง หรือใน `../lib/avernella` เทียบกับตำแหน่งตัวเอง (อ่านจาก `/proc/self/exe`) จึงใช้ `PREFIX` ไหนก็ได้โดยไม่ต้อง build ใหม่ รองรับ `DESTDIR` สำหรับทำแพ็กเกจ app ID ของหน้าต่างคือ `avernella` ซึ่งเดสก์ท็อปใช้จับคู่กับไฟล์ `.desktop`
+ตอนรัน ไคลเอนต์หาโปรแกรมเสริมข้าง ๆ ไฟล์ตัวเอง หรือใน `../lib/avernella` เทียบกับตำแหน่งตัวเอง (อ่านจาก `/proc/self/exe`) จึงใช้ `PREFIX` ไหนก็ได้โดยไม่ต้อง build ใหม่ ฟอนต์ก็หาด้วยวิธีเดียวกัน คือใน `data/fonts` ข้างไฟล์โปรแกรมใน build tree หรือใน `../share/avernella/fonts` หลังติดตั้ง ([ฟอนต์ของส่วนติดต่อ](ui.md#ฟอนต์ของส่วนติดต่อ)) รองรับ `DESTDIR` สำหรับทำแพ็กเกจ app ID ของหน้าต่างคือ `avernella` ซึ่งเดสก์ท็อปใช้จับคู่กับไฟล์ `.desktop`
 
 ผู้ใช้ Arch Linux และ CachyOS ติดตั้งแพ็กเกจสำเร็จรูป [avernella-bin](https://aur.archlinux.org/packages/avernella-bin) จาก AUR ได้
 

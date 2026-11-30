@@ -54,6 +54,14 @@ struct เดียวชื่อ `Interface ui` (ประกาศใน [`ui
 - **ฟังก์ชันช่วยวาด** โมดูลอื่นวาดผ่านฟังก์ชันที่ประกาศใน `ui_private.h` เช่น `ui_draw_box()`, `ui_draw_rounded()`, `ui_draw_label()`, `ui_draw_button()`, `ui_draw_icon()`, `ui_draw_avatar()`, `ui_draw_switch()`, `ui_draw_tooltip()`, `ui_draw_image()`, `ui_scrim()` เป็นต้น
 - **รูปภาพ** ถอดรหัสในเธรดถอดรหัสของ [`ui_media.c`](../../src/ui_media.c) (`decode_image()`) ซึ่งสร้าง Cairo image surface [`ui_pixels.c`](../../src/ui_pixels.c) ทำ premultiply alpha ในลูปที่ GCC vectorize ได้ (`-O3`) [`ui_apng.c`](../../src/ui_apng.c) ถอดรหัสเฟรมของ PNG เคลื่อนไหวและบอกลูปว่าเฟรมถัดไปต้องแสดงเมื่อไร
 
+### ฟอนต์ของส่วนติดต่อ
+
+ข้อความทั้งหมดในส่วนติดต่อใช้ฟอนต์ Google Sans ซึ่งแถมมาเป็นไฟล์ [`data/fonts/GoogleSans.ttf`](../../data/fonts/README.md) ภายใต้สัญญาอนุญาต SIL Open Font License [`ui_font.c`](../../src/ui_font.c) ลงทะเบียนฟอนต์กับ fontconfig (`FcConfigAppFontAddFile()`) ใน `ui_draw_init()` ก่อนสร้าง Pango layout แรก จึงใช้ได้แม้ในระบบที่ไม่ได้ติดตั้งฟอนต์นี้ไว้ โปรแกรมหาไฟล์ใน `data/fonts` ข้างไฟล์โปรแกรม (build tree) ก่อน แล้วจึงหาใน `../share/avernella/fonts` (การติดตั้ง แพ็กเกจ Debian และ Flatpak) ถ้าไม่พบไฟล์ ส่วนติดต่อจะพิมพ์หนึ่งบรรทัดลง stderr แล้วใช้ฟอนต์ของระบบ
+
+font description ของ Pango ทุกตัวใช้ `UI_FONT_FAMILY` จาก [`ui_font.h`](../../src/ui_font.h) คือ Google Sans ก่อน ตามด้วย Inter, Noto Sans, Noto Sans Thai และ `sans-serif` Pango เลือกฟอนต์ทีละตัวอักษร อักษรที่ไฟล์นี้ไม่มี (ซีริลลิก กรีก อาหรับ CJK ฮันกึล) และอีโมจิจึงใช้ฟอนต์ของระบบแทน หน้าต่างเลือกจอและ Flex Message ก็ใช้รายการเดียวกัน
+
+ไฟล์ถูกตัดให้เล็กเพื่อไม่ให้แพ็กเกจใหญ่ (273 KB บีบอัดแล้วราว 86 KB) มีแกนน้ำหนักแบบ variable แกนเดียวตั้งแต่ 400 ถึง 700 ครอบคลุมทุกน้ำหนักที่ `ui_draw.c` ใช้ (400, 500, 550, 600, 650, 700) และมีอักษรละติน เวียดนาม และไทย ส่วนติดต่อภาษาไทยจึงใช้ Google Sans ด้วย แหล่งที่มา checksum และคำสั่ง `fonttools` ที่ใช้อยู่ใน [`data/fonts/README.md`](../../data/fonts/README.md) Google Sans แคบกว่า Noto Sans และระยะบรรทัดสั้นกว่า ป้ายที่พอดีกับ Noto Sans จึงพอดีกับ Google Sans ด้วย
+
 ### การนำเสนอ
 
 มีเส้นทางการนำเสนอสามแบบ แอปเลือกแบบแรกที่ใช้ได้แล้วจำไว้

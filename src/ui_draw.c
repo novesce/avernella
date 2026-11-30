@@ -10,6 +10,7 @@
 #include "ui_emoji.h"
 #include "ui_friends.h"
 #include "ui_flex.h"
+#include "ui_font.h"
 #include "ui_find.h"
 #include "ui_groups.h"
 #include "ui_openchat.h"
@@ -114,8 +115,7 @@ static PangoLayout *layout(const char *s, int size, int weight, int width,
 	PangoLayout *item = pango_layout_new(context);
 	PangoFontDescription *font = pango_font_description_new();
 
-	pango_font_description_set_family(
-		font, "Inter, Noto Sans, Noto Sans Thai, sans-serif");
+	pango_font_description_set_family(font, UI_FONT_FAMILY);
 	pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
 	pango_font_description_set_weight(font, (PangoWeight)weight);
 	pango_layout_set_font_description(item, font);
@@ -1528,7 +1528,7 @@ static void rail_avatar(Rect r, Json *c)
 
 	if (unread < 100)
 		g_snprintf(count, sizeof(count), "%d", (int)unread);
-	int bw = unread < 10 ? 16 : unread < 100 ? 22 : 28;
+	int bw = unread < 10 ? 16 : unread < 100 ? 22 : 32;
 	Rect b = { r.x + r.w - bw + 4, r.y + r.h - 16 + 4, bw, 16 };
 
 	box(b.x - 4, b.y - 4, b.w + 8, b.h + 8, 12, UI_RAIL);
@@ -2142,7 +2142,7 @@ static void chats_panel(void)
 			if (unread < 100)
 				g_snprintf(count, sizeof(count), "%d",
 					   (int)unread);
-			badge = unread < 10 ? 16 : unread < 100 ? 22 : 28;
+			badge = unread < 10 ? 16 : unread < 100 ? 22 : 32;
 			Rect pill = { row.x + row.w - 10 - badge, row.y + 13,
 				      badge, 16 };
 
@@ -4431,6 +4431,7 @@ static void chat_view(void)
 
 gboolean ui_draw_init(void)
 {
+	ui_font_init();
 	g_clear_pointer(&logo, cairo_surface_destroy);
 	logo = ui_logo_load(ui.window);
 	log_renderer = !g_strcmp0(g_getenv("LINE_RENDER_LOG"), "1");

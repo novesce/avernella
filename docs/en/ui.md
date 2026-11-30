@@ -54,6 +54,14 @@ Drawing has two halves: **rasterizing** pixels on the CPU with Cairo and Pango, 
 - **Drawing helpers.** Other modules draw through the helpers exported in `ui_private.h`: `ui_draw_box()`, `ui_draw_rounded()`, `ui_draw_label()`, `ui_draw_button()`, `ui_draw_icon()`, `ui_draw_avatar()`, `ui_draw_switch()`, `ui_draw_tooltip()`, `ui_draw_image()`, `ui_scrim()` and so on.
 - **Pictures.** Decoding happens on the decoder thread in [`ui_media.c`](../../src/ui_media.c) (`decode_image()`), which produces Cairo image surfaces. [`ui_pixels.c`](../../src/ui_pixels.c) premultiplies alpha in a loop GCC vectorizes (`-O3`). [`ui_apng.c`](../../src/ui_apng.c) decodes animated PNG frames and tells the loop when the next frame is due.
 
+### The UI font
+
+All UI text is set in Google Sans, bundled as [`data/fonts/GoogleSans.ttf`](../../data/fonts/README.md) under the SIL Open Font License. [`ui_font.c`](../../src/ui_font.c) registers it with fontconfig (`FcConfigAppFontAddFile()`) in `ui_draw_init()`, before the first Pango layout, so it works on a system that doesn't have it installed. It looks in `data/fonts` beside the executable (a build tree) and then in `../share/avernella/fonts` (an install, the Debian package and the Flatpak). If the file is missing, the UI prints one line to stderr and uses the system fonts.
+
+Every Pango font description uses `UI_FONT_FAMILY` from [`ui_font.h`](../../src/ui_font.h): Google Sans first, then Inter, Noto Sans, Noto Sans Thai and `sans-serif`. Pango picks a font per character, so scripts the bundled file lacks (Cyrillic, Greek, Arabic, CJK, Hangul) and emoji fall back to the system's fonts. The monitor picker and Flex Messages use the same list.
+
+The file is cut down to keep the package small (273 KB, about 86 KB compressed). It has one variable weight axis from 400 to 700, which covers every weight in `ui_draw.c` (400, 500, 550, 600, 650, 700). It covers Latin, Vietnamese and Thai, so the Thai UI is set in Google Sans too. The source, checksums and the exact `fonttools` commands are in [`data/fonts/README.md`](../../data/fonts/README.md). Google Sans is narrower than Noto Sans and has shorter line spacing, so a label that fits in Noto Sans also fits in it.
+
 ### Presenting
 
 There are three presentation paths. The app picks the first that works and remembers it.
