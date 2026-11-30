@@ -99,6 +99,34 @@ static void stale_counts(void)
 	g_assert_false(ui_read_present(&cursor, next, head));
 }
 
+static void missing_head(void)
+{
+	const guint64 shown = 100, head = 105;
+
+	g_assert_true(ui_read_reaches(head, head, 0));
+	g_assert_false(ui_read_reaches(0, head, head));
+	g_assert_false(ui_read_reaches(shown, 0, 0));
+	/* No page from LINE has confirmed the head yet: it may still load. */
+	g_assert_false(ui_read_reaches(shown, head, 0));
+	g_assert_false(ui_read_reaches(shown, head, shown));
+	/* A newer head arrived after the page: wait for its refetch. */
+	g_assert_false(ui_read_reaches(shown, head + 1, head));
+	/* LINE returned the page with this head known: it was unsent. */
+	g_assert_true(ui_read_reaches(shown, head, head));
+	g_assert_false(ui_read_reaches(head + 1, head, head));
+
+	/* The skipped head counts as seen, so a reload keeps the badge. */
+	UiReadCursor cursor = { 0 };
+
+	g_assert_true(ui_read_present(&cursor, shown, 0));
+	cursor.viewed = MAX(cursor.viewed, head);
+	g_assert_true(ui_read_covers(&cursor, head, 0));
+	g_assert_false(ui_read_covers(&cursor, head + 1, 0));
+	g_assert_false(ui_read_finish(&cursor, shown, TRUE, head));
+	g_assert_cmpuint(cursor.confirmed, ==, shown);
+	g_assert_false(ui_read_present(&cursor, shown, 0));
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -106,5 +134,6 @@ int main(int argc, char **argv)
 	g_test_add_func("/ui-read/inflight-and-stale-ack", watermarks);
 	g_test_add_func("/ui-read/visible-badge-and-server-watermark",
 			stale_counts);
+	g_test_add_func("/ui-read/missing-head", missing_head);
 	return g_test_run();
 }

@@ -76,6 +76,8 @@ void line_remember_unsent(J *ids, const char *id, gint64 time);
 void line_redact_unsent(J *ids, J *rows, J *raw, guint64 cleared,
 			gboolean latest);
 J *line_unsent_row(const char *id, gint64 time);
+gboolean line_read_point(J *messages, const char *id, const char *head,
+			 const char *fetched_head);
 
 void line_profile_operation(Line *s, J *op);
 

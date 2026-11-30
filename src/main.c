@@ -107,6 +107,8 @@ struct line_worker {
 	/* Profiles the window opened, and incoming friend requests. */
 	J *cards, *requests;
 	J *unread_heads, *read_acks, *unsent;
+	/* The open chat's head when its latest page was fetched. */
+	char *history_head;
 	/* Only the open chat needs peer receipts. One lookup may be in flight. */
 	J *peer_ranges, *peer_notices;
 	gboolean need_ranges, publish_reads, ranges_pending;
@@ -263,6 +265,7 @@ static void clear_view(struct line_worker *w)
 	g_clear_pointer(&w->group_ticket_chat, json_object_put);
 	g_clear_pointer(&w->group_ticket_id, g_free);
 	g_clear_pointer(&w->unread_heads, json_object_put);
+	g_clear_pointer(&w->history_head, g_free);
 	g_clear_pointer(&w->read_acks, json_object_put);
 	g_clear_pointer(&w->unsent, json_object_put);
 	g_clear_pointer(&w->outbox, json_object_put);
@@ -1251,6 +1254,8 @@ enum {
 
 struct cached_history {
 	J *rows, *raw;
+	/* The chat's head when LINE returned this page. */
+	char *head;
 	guint64 cleared_through;
 	gboolean stale;
 };
@@ -1670,6 +1675,8 @@ static void cached_history_free(gpointer data)
 {
 	struct cached_history *c = data;
 
+	g_free(c->head);
+
 	json_object_put(c->rows);
 	json_object_put(c->raw);
 	g_free(c);
@@ -1702,6 +1709,7 @@ static void cache_store(struct line_worker *w, const char *chat, J *rows,
 	c->rows = json_object_get(rows);
 	c->raw = json_object_get(raw);
 	c->cleared_through = history_clear_id(w, chat);
+	c->head = g_strdup(strfield(w->unread_heads, chat));
 	g_hash_table_replace(w->history_cache, g_strdup(chat), c);
 	cache_touch(w, chat);
 }
@@ -1782,13 +1790,30 @@ static void history_position(struct line_worker *w, J *rows, gboolean archived)
 	w->archived_page = archived;
 }
 
+/*
+ * Head is the chat's head when LINE returned this page, NULL for a page
+ * from the archive. It lets a head missing from the history be read past.
+ */
 static void show_history(struct line_worker *w, const char *chat, J *rows,
-			 J *raw, gboolean archived)
+			 J *raw, gboolean archived, const char *head)
 {
 	history_position(w, rows, archived);
 	json_object_put(w->messages);
 	w->messages = json_object_get(raw);
 	w->latest_history = TRUE;
+	g_free(w->history_head);
+	w->history_head = g_strdup(head);
+	if (head) {
+		g_autoptr(J) event = obj();
+
+		json_object_object_add(event, "event",
+				       json_object_new_string("read_head"));
+		json_object_object_add(event, "chat",
+				       json_object_new_string(chat));
+		json_object_object_add(event, "id",
+				       json_object_new_string(head));
+		line_emit(event);
+	}
 	w->publish_reads = TRUE;
 	if (g_strcmp0(w->history_chat, chat)) {
 		g_free(w->history_chat);
@@ -1844,7 +1869,7 @@ static J *history_page(struct line_worker *w, const char *chat, gboolean older,
 
 		if (c && c->cleared_through == history_clear_id(w, chat)) {
 			/* Answer from memory now; check LINE after replying. */
-			show_history(w, chat, c->rows, c->raw, FALSE);
+			show_history(w, chat, c->rows, c->raw, FALSE, c->head);
 			cache_touch(w, chat);
 			if (!w->offline) {
 				g_free(w->revalidate);
@@ -1856,7 +1881,7 @@ static J *history_page(struct line_worker *w, const char *chat, gboolean older,
 		J *history = archived_history(w, chat, NULL, &raw, NULL);
 
 		if (history) {
-			show_history(w, chat, history, raw, TRUE);
+			show_history(w, chat, history, raw, TRUE, NULL);
 			if (!w->offline) {
 				g_free(w->revalidate);
 				w->revalidate = g_strdup(chat);
@@ -1875,7 +1900,9 @@ static J *history_page(struct line_worker *w, const char *chat, gboolean older,
 		}
 		if (!history)
 			return NULL;
-		show_history(w, chat, history, raw, w->offline);
+		show_history(w, chat, history, raw, w->offline,
+			     w->offline ? NULL :
+					  strfield(w->unread_heads, chat));
 		if (!w->offline) {
 			cache_store(w, chat, history, raw);
 			if (w->archive)
@@ -1962,7 +1989,8 @@ static void revalidate_history(struct line_worker *w, const char *chat)
 	cache_store(w, chat, rows, raw);
 	if (g_strcmp0(chat, w->history_chat) || !w->latest_history)
 		return;
-	show_history(w, chat, rows, raw, FALSE);
+	show_history(w, chat, rows, raw, FALSE,
+		     strfield(w->unread_heads, chat));
 	if (same)
 		return;
 	g_autoptr(J) event = obj();
@@ -3621,7 +3649,9 @@ static J *dispatch(struct line_worker *w, const char *method, J *params,
 				error,
 				"Reconnect to LINE to mark messages as read.");
 		if (!msg || !w->latest_history ||
-		    g_strcmp0(id, strfield(w->unread_heads, chat)))
+		    !line_read_point(w->messages, id,
+				     strfield(w->unread_heads, chat),
+				     w->history_head))
 			return problem(
 				error,
 				"Refresh this conversation to update its read receipt.");

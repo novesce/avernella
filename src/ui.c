@@ -521,6 +521,8 @@ static struct {
 	GHashTable *requests;
 	GHashTable *outbox;
 	guint generation, seq, newest_history, rendered_history;
+	/* The open chat's head when LINE returned the worker's latest page. */
+	guint64 read_head;
 	guint history_pending, jump_request;
 	char *jump_message, *jump_pending;
 	gboolean history_again, chats_again, refresh_notice;
@@ -1367,11 +1369,10 @@ void ui_conversation_presented(gboolean covered)
 		id = NULL;
 	}
 
-	if (!id || g_strcmp0(id, ui_string(summary, "lastId", NULL)))
-		return;
 	guint64 target = ui_read_id(id),
+		head = ui_read_id(ui_string(summary, "lastId", NULL)),
 		seen = ui_read_id(ui_string(summary, "lastSeenId", NULL));
-	if (!target)
+	if (!ui_read_reaches(target, head, wire.read_head))
 		return;
 	if (!wire.read_marks)
 		wire.read_marks = g_hash_table_new_full(g_str_hash, g_str_equal,
@@ -1382,6 +1383,9 @@ void ui_conversation_presented(gboolean covered)
 				    cursor);
 	}
 	gboolean send_receipt = ui_read_present(cursor, target, seen);
+
+	/* A head that never reaches the history counts as seen. */
+	cursor->viewed = MAX(cursor->viewed, head);
 
 	if (unread) {
 		json_object_object_add(summary, "unread",
@@ -2083,6 +2087,7 @@ static void select_id(const char *id)
 		remember_draft();
 		ui_media_select_chat();
 		set_string(&ui.selected, id);
+		wire.read_head = 0;
 		update_delivery();
 		g_clear_pointer(&wire.jump_message, g_free);
 		g_clear_pointer(&wire.jump_pending, g_free);
@@ -2911,10 +2916,16 @@ static void handle_packet(Json *packet)
 		ui_message_reads(packet);
 	else if (!strcmp(event, "history") && ui.connected)
 		pushed_history(packet);
-	else if ((!strcmp(event, "self") || !strcmp(event, "contact") ||
-		  !strcmp(event, "friend_added") ||
-		  !strcmp(event, "friend_request")) &&
-		 ui.connected && !ui.logging_out)
+	else if (!strcmp(event, "read_head") && ui.connected &&
+		 !g_strcmp0(ui_string(packet, "chat", NULL), ui.selected)) {
+		/* A receipt refused before LINE confirmed the page may retry. */
+		wire.read_head = ui_read_id(ui_string(packet, "id", NULL));
+		retry_read_receipt();
+		ui.dirty = TRUE;
+	} else if ((!strcmp(event, "self") || !strcmp(event, "contact") ||
+		    !strcmp(event, "friend_added") ||
+		    !strcmp(event, "friend_request")) &&
+		   ui.connected && !ui.logging_out)
 		ui_profile_packet(packet);
 }
 

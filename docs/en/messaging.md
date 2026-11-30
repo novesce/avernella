@@ -218,6 +218,8 @@ When LINE confirms an unsend or sends operation 64 or 65, Avernella replaces the
 
 `line_mark_read()` calls `sendChatChecked` on `/S4` with `{1: reqSeq, 2: chat, 3: last message ID}`, omitting the optional session ID as the desktop app does. It refuses your own Keep Memo chat. The UI decides when to send it (see [UI: read receipts](ui.md#read-receipts)), and the worker keeps receipt targets monotonic (`read_acks`, `unread_heads`), so a late acknowledgement never moves a receipt backwards.
 
+`markRead` accepts a message from the latest page when `line_read_point()` in `messaging.c` allows it: the chat's head from `unread_heads`, or, when the page was fetched from LINE with that head already known (`history_head`) and does not contain it, the newest message on the page. LINE treats the receipt as "read up to this message", so a head that was unsent or removed no longer blocks it. `tests/messaging.c` covers this.
+
 ## Forwarding
 
 `forwardMessage` takes a message ID from the open chat and a destination chat. `forward_message()` in `main.c` supports text, attachments, stickers, locations and contact cards across both standard Talk chats and OpenChats:

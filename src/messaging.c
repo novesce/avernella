@@ -659,6 +659,32 @@ static guint64 message_id(const char *id)
 	return value;
 }
 
+/*
+ * LINE marks a chat read up to a message. Usually that is the head LINE
+ * listed for the chat. A head that never reaches the history, unsent or
+ * removed on the server, would pin the badge: when the latest page was
+ * fetched with that head already known and ends before it, its newest
+ * message is the read point.
+ */
+gboolean line_read_point(J *messages, const char *id, const char *head,
+			 const char *fetched_head)
+{
+	guint64 target = message_id(id), last = message_id(head), newest = 0;
+
+	if (!target || !last || !field(messages, id))
+		return FALSE;
+	if (target == last)
+		return TRUE;
+	if (target > last || g_strcmp0(head, fetched_head) ||
+	    field(messages, head))
+		return FALSE;
+	json_object_object_foreach(messages, key, row) {
+		newest = MAX(newest, message_id(key));
+		(void)row;
+	}
+	return target == newest;
+}
+
 gboolean line_unsend_operation(J *op, const char **chat, const char **id)
 {
 	J *kind = field(op, "3");

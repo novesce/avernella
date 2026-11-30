@@ -1185,6 +1185,30 @@ static void unsent_rows(void)
 	g_assert_cmpuint(json_object_array_length(rows), ==, 4);
 }
 
+static void read_point(void)
+{
+	g_autoptr(J) raw = json_tokener_parse(
+		"{\"40\":{\"4\":\"40\"},\"41\":{\"4\":\"41\"}}");
+
+	/* The listed head is always a read point once the page holds it. */
+	g_assert_true(line_read_point(raw, "41", "41", NULL));
+	g_assert_false(line_read_point(raw, "42", "42", "42"));
+	g_assert_false(line_read_point(raw, "41", NULL, NULL));
+	g_assert_false(line_read_point(raw, "x", "41", "41"));
+	/* A head LINE never returned: only the newest page message reads it. */
+	g_assert_true(line_read_point(raw, "41", "45", "45"));
+	g_assert_false(line_read_point(raw, "40", "45", "45"));
+	/* The page came from the archive, or before the head arrived. */
+	g_assert_false(line_read_point(raw, "41", "45", NULL));
+	g_assert_false(line_read_point(raw, "41", "45", "43"));
+	/* Never past the head. */
+	g_assert_false(line_read_point(raw, "41", "40", "40"));
+	/* The head is on the page, so it is the only read point. */
+	json_object_object_add(raw, "45", json_tokener_parse("{\"4\":\"45\"}"));
+	g_assert_false(line_read_point(raw, "41", "45", "45"));
+	g_assert_true(line_read_point(raw, "45", "45", "45"));
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -1194,6 +1218,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/messaging/peer-read-counts", peer_read_counts);
 	g_test_add_func("/messaging/history", recent_messages);
 	g_test_add_func("/messaging/unsent-rows", unsent_rows);
+	g_test_add_func("/messaging/read-point", read_point);
 	g_test_add_func("/messaging/flex-history", flex_messages);
 	g_test_add_func("/messaging/rich-messages", rich_messages);
 	g_test_add_func("/messaging/call-and-chat-notices",

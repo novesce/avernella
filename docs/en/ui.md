@@ -288,6 +288,8 @@ The UI decides when you have *seen* the latest message, and the worker tells LIN
 
 `UiReadCursor` in `ui_private.h` keeps four IDs per chat: `viewed` (the newest shown here), `confirmed` (LINE acknowledged it), `attempted` and `pending`. They make sure that a slow acknowledgement can't clear a badge for a newer message, and that the same receipt isn't sent twice. `tests/ui_read.c` covers these rules.
 
+LINE marks a chat read *up to* a message (`SEND_CHAT_CHECKED` in LINE for Android records the chat and a message ID). Normally the newest message shown is the chat's head, the `lastId` from the chat list. A head that never reaches the history, because it was unsent or removed on LINE's side, would otherwise keep the badge forever. So the worker sends a `read_head` event with the chat's head whenever it shows a latest page that LINE returned with that head already known (a fresh page, or a cached one fetched under the same head, never an archived one). When that head is newer than every message on the page, `ui_read_reaches()` accepts the newest message shown as the read point, the badge clears, and the skipped head counts as seen. A head that arrives after the page waits for its refetch.
+
 ## Desktop integration
 
 ### Tray

@@ -275,6 +275,19 @@ static inline gboolean ui_read_covers(const UiReadCursor *cursor, guint64 head,
 		(cursor && head <= MAX(cursor->viewed, cursor->confirmed)));
 }
 
+/*
+ * LINE marks a chat read up to a message. The newest message shown reads
+ * the chat when it is the head LINE listed, or when the worker's latest page
+ * came from LINE with that head already known and ends before it: the head
+ * was unsent or removed and never reaches the history.
+ */
+static inline gboolean ui_read_reaches(guint64 shown, guint64 head,
+				       guint64 fetched_head)
+{
+	return shown && head &&
+	       (shown == head || (shown < head && fetched_head == head));
+}
+
 static inline gboolean ui_read_finish(UiReadCursor *cursor, guint64 target,
 				      gboolean confirmed, guint64 latest)
 {
