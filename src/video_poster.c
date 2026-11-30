@@ -76,21 +76,29 @@ GBytes *line_video_poster(int fd, GCancellable *cancel, GError **error)
 }
 
 /*
- * Making any clip into one LINE's apps play as a video message: an MP4
- * with 8-bit H.264 video, AAC sound or none, at most 1920 pixels on its
- * long side and within LINE_MEDIA_LIMIT. A clip that already is one goes
- * as it is; H.264 and AAC in another container are copied into MP4; the
- * rest is converted. Converted copies carry no metadata, such as the place
- * a phone recorded them.
+ * Making any clip into one LINE's apps play as a video message: what LINE
+ * for Android 26.19.0 itself sends (l97.a and f87.l) when the server names
+ * no other limits. That is an MP4 with one 8-bit H.264 track of at most
+ * 960 by 540 pixels either way up, 30 frames a second and 1.2 Mbit/s,
+ * Baseline at level 3.1, square pixels, the turn already applied and a key
+ * frame every second; AAC sound or none, at most two channels and 48 kHz,
+ * 96 kbit/s when converted; the index first; within LINE_MEDIA_LIMIT.
+ * Every clip is written anew: one already inside those limits is only
+ * copied into the new MP4, the rest converted. The new MP4 carries no
+ * metadata, such as the place a phone recorded it.
  */
 struct clip_facts {
-	char video[32], pixels[32], profile[48], audio[32];
-	int width, height;
-	double duration;
-	gboolean has_video, has_audio;
+	char video[32], pixels[32], profile[48], audio[32], transfer[32];
+	int width, height, level, rotation, rate, channels;
+	double duration, fps;
+	gboolean has_video, has_audio, square;
 };
 
-#define LINE_VIDEO_EDGE 1920
+#define LINE_VIDEO_LONG 960
+#define LINE_VIDEO_SHORT 540
+#define LINE_VIDEO_FPS 30
+#define LINE_VIDEO_KBPS 1200
+#define LINE_AUDIO_RATE 48000
 /* Room for the container and the 32-byte tag. */
 #define LINE_VIDEO_BUDGET ((LINE_MEDIA_LIMIT - 4 * 1024 * 1024) * 8.0)
 
@@ -135,6 +143,50 @@ static int read_int(json_object *from, const char *key)
 		       0;
 }
 
+/* Degrees a player would turn the pictures by: the display matrix. */
+static int read_rotation(json_object *stream)
+{
+	json_object *list = NULL, *tags = NULL;
+
+	if (json_object_object_get_ex(stream, "side_data_list", &list) &&
+	    json_object_is_type(list, json_type_array)) {
+		for (size_t i = 0; i < json_object_array_length(list); i++) {
+			int turn = read_int(json_object_array_get_idx(list, i),
+					    "rotation");
+
+			if (turn)
+				return turn;
+		}
+	}
+	/* FFmpeg before 6.1 reported it as a tag. */
+	return json_object_object_get_ex(stream, "tags", &tags) ?
+		       read_int(tags, "rotate") :
+		       0;
+}
+
+/* "16:9" and the like; "0:1" when the clip does not say. */
+static gboolean square_pixels(json_object *stream)
+{
+	char ratio[32] = "";
+	unsigned int num = 0, den = 0;
+
+	copy_string(ratio, sizeof(ratio), stream, "sample_aspect_ratio");
+	return !*ratio || sscanf(ratio, "%u:%u", &num, &den) != 2 || !num ||
+	       num == den;
+}
+
+static double read_rate(json_object *stream)
+{
+	char rate[32] = "";
+	char *slash;
+	double den;
+
+	copy_string(rate, sizeof(rate), stream, "r_frame_rate");
+	slash = strchr(rate, '/');
+	den = slash ? g_ascii_strtod(slash + 1, NULL) : 1;
+	return den > 0 ? g_ascii_strtod(rate, NULL) / den : 0;
+}
+
 static gboolean probe_clip(int fd, struct clip_facts *facts,
 			   GCancellable *cancel, GError **error)
 {
@@ -144,7 +196,7 @@ static gboolean probe_clip(int fd, struct clip_facts *facts,
 		"-v",
 		"error",
 		"-show_entries",
-		"format=duration:stream=codec_type,codec_name,pix_fmt,profile,width,height",
+		"format=duration:stream=codec_type,codec_name,pix_fmt,profile,width,height,level,r_frame_rate,sample_aspect_ratio,color_transfer,sample_rate,channels:stream_side_data=rotation:stream_tags=rotate",
 		"-of",
 		"json",
 		"/proc/self/fd/3",
@@ -190,11 +242,20 @@ static gboolean probe_clip(int fd, struct clip_facts *facts,
 					    "profile");
 				facts->width = read_int(s, "width");
 				facts->height = read_int(s, "height");
+				facts->level = read_int(s, "level");
+				facts->fps = read_rate(s);
+				facts->rotation = read_rotation(s);
+				facts->square = square_pixels(s);
+				copy_string(facts->transfer,
+					    sizeof(facts->transfer), s,
+					    "color_transfer");
 			} else if (!strcmp(type, "audio") &&
 				   !facts->has_audio) {
 				facts->has_audio = TRUE;
 				copy_string(facts->audio, sizeof(facts->audio),
 					    s, "codec_name");
+				facts->rate = read_int(s, "sample_rate");
+				facts->channels = read_int(s, "channels");
 			}
 		}
 	}
@@ -211,7 +272,14 @@ static gboolean probe_clip(int fd, struct clip_facts *facts,
 	return TRUE;
 }
 
-/* Plays on every phone LINE supports. */
+/* HDR pictures: PQ (HDR10, Dolby Vision) or HLG, as phones record. */
+static gboolean is_hdr(const struct clip_facts *f)
+{
+	return !strcmp(f->transfer, "smpte2084") ||
+	       !strcmp(f->transfer, "arib-std-b67");
+}
+
+/* Already inside the limits LINE for Android sends at: a copy will do. */
 static gboolean h264_ready(const struct clip_facts *f)
 {
 	static const char *const profiles[] = { "Baseline",
@@ -224,31 +292,65 @@ static gboolean h264_ready(const struct clip_facts *f)
 	return !strcmp(f->video, "h264") && profile &&
 	       (!strcmp(f->pixels, "yuv420p") ||
 		!strcmp(f->pixels, "yuvj420p")) &&
-	       MAX(f->width, f->height) <= LINE_VIDEO_EDGE &&
-	       (!f->has_audio || !strcmp(f->audio, "aac"));
+	       !is_hdr(f) && !f->rotation && f->square &&
+	       MAX(f->width, f->height) <= LINE_VIDEO_LONG &&
+	       MIN(f->width, f->height) <= LINE_VIDEO_SHORT && f->level > 0 &&
+	       f->level <= 41 && f->fps > 0 && f->fps <= LINE_VIDEO_FPS + 0.5 &&
+	       (!f->has_audio || (!strcmp(f->audio, "aac") && f->channels > 0 &&
+				  f->channels <= 2 && f->rate > 0 &&
+				  f->rate <= LINE_AUDIO_RATE));
 }
 
-static gboolean has_encoder(const char *ffmpeg, const char *name)
+/* Whether this FFmpeg has the encoder (-encoders) or filter (-filters). */
+static gboolean ffmpeg_has(const char *ffmpeg, const char *list_option,
+			   const char *name)
 {
-	static gsize once;
-	static char *list;
+	static gsize once[2];
+	static char *lists[2];
+	int which = !strcmp(list_option, "-filters");
 
-	if (g_once_init_enter(&once)) {
+	if (g_once_init_enter(&once[which])) {
 		const char *const args[] = { ffmpeg, "-hide_banner",
-					     "-encoders", NULL };
+					     list_option, NULL };
 		g_autoptr(GSubprocess) p = spawn_on(args, -1, TRUE, NULL);
 		g_autoptr(GBytes) out = NULL;
 
 		if (p &&
 		    g_subprocess_communicate(p, NULL, NULL, &out, NULL, NULL) &&
 		    out)
-			list = g_strndup(g_bytes_get_data(out, NULL),
-					 g_bytes_get_size(out));
-		g_once_init_leave(&once, 1);
+			lists[which] = g_strndup(g_bytes_get_data(out, NULL),
+						 g_bytes_get_size(out));
+		g_once_init_leave(&once[which], 1);
 	}
 	g_autofree char *word = g_strdup_printf(" %s ", name);
 
-	return list && strstr(list, word);
+	return lists[which] && strstr(lists[which], word);
+}
+
+/*
+ * The pictures as LINE's encoder writes them: at most 30 a second, square
+ * pixels, HDR brought down to SDR, fitted inside 960 by 540 either way up
+ * with even sides, 8-bit 4:2:0. FFmpeg has already applied the turn.
+ */
+static char *picture_filter(const char *ffmpeg, const struct clip_facts *f)
+{
+	GString *s = g_string_new(NULL);
+
+	if (f->fps <= 0 || f->fps > LINE_VIDEO_FPS + 0.5)
+		g_string_append_printf(s, "fps=%d,", LINE_VIDEO_FPS);
+	if (!f->square)
+		g_string_append(s, "scale=trunc(iw*sar/2)*2:ih,setsar=1,");
+	if (is_hdr(f) && ffmpeg_has(ffmpeg, "-filters", "zscale") &&
+	    ffmpeg_has(ffmpeg, "-filters", "tonemap"))
+		g_string_append(
+			s,
+			"zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,");
+	g_string_append_printf(
+		s,
+		"scale=w='min(iw,if(gte(iw,ih),%d,%d))':h='min(ih,if(gte(iw,ih),%d,%d))':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
+		LINE_VIDEO_LONG, LINE_VIDEO_SHORT, LINE_VIDEO_SHORT,
+		LINE_VIDEO_LONG);
+	return g_string_free(s, FALSE);
 }
 
 /* Reads FFmpeg's -progress lines and reports whole percents. */
@@ -286,10 +388,17 @@ static gboolean run_with_progress(GSubprocess *process, double duration,
 	return g_subprocess_wait_check(process, NULL, NULL);
 }
 
+static void add_all(GPtrArray *a, const char *const *args, gsize n)
+{
+	for (gsize i = 0; i < n; i++)
+		g_ptr_array_add(a, g_strdup(args[i]));
+}
+
+/* encoder NULL: copy the clip's own pictures and sound into the MP4. */
 static gboolean convert(const char *ffmpeg, int fd, const char *encoder,
-			int kbps, gboolean copy, const char *out,
-			double duration, GCancellable *cancel,
-			LineVideoProgress progress, gpointer data)
+			int kbps, const char *out, const struct clip_facts *f,
+			GCancellable *cancel, LineVideoProgress progress,
+			gpointer data)
 {
 	g_autoptr(GPtrArray) a = g_ptr_array_new_with_free_func(g_free);
 	const char *const head[] = { "-nostdin",
@@ -314,38 +423,40 @@ static gboolean convert(const char *ffmpeg, int fd, const char *encoder,
 				     "-1" };
 
 	g_ptr_array_add(a, g_strdup(ffmpeg));
-	for (gsize i = 0; i < G_N_ELEMENTS(head); i++)
-		g_ptr_array_add(a, g_strdup(head[i]));
-	if (copy) {
+	add_all(a, head, G_N_ELEMENTS(head));
+	if (!encoder) {
 		g_ptr_array_add(a, g_strdup("-c"));
 		g_ptr_array_add(a, g_strdup("copy"));
 	} else {
+		/* Baseline at level 3.1 and a key frame every second. */
+		const char *const x264[] = { "-preset",	   "veryfast",
+					     "-profile:v", "baseline",
+					     "-level:v",   "3.1",
+					     "-crf",	   "23" };
+		const char *const nvenc[] = {
+			"-preset",     "p5",  "-profile:v", "baseline",
+			"-level:v",    "3.1", "-bf",	    "0",
+			"-forced-idr", "1",   "-rc",	    "vbr",
+			"-cq",	       "23"
+		};
+		const char *const common[] = { "-force_key_frames",
+					       "expr:gte(t,n_forced*1)",
+					       "-c:a",
+					       "aac",
+					       "-b:a",
+					       "96k" };
+		const char *const sdr[] = { "-color_primaries", "bt709",
+					    "-color_trc",	"bt709",
+					    "-colorspace",	"bt709" };
+
 		g_ptr_array_add(a, g_strdup("-vf"));
-		g_ptr_array_add(
-			a,
-			g_strdup(
-				"scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p"));
-		g_ptr_array_add(a, g_strdup("-fpsmax"));
-		g_ptr_array_add(a, g_strdup("60"));
+		g_ptr_array_add(a, picture_filter(ffmpeg, f));
 		g_ptr_array_add(a, g_strdup("-c:v"));
 		g_ptr_array_add(a, g_strdup(encoder));
-		if (!strcmp(encoder, "libx264")) {
-			const char *const x264[] = { "-preset",	   "veryfast",
-						     "-profile:v", "high",
-						     "-level:v",   "4.1",
-						     "-crf",	   "23" };
-
-			for (gsize i = 0; i < G_N_ELEMENTS(x264); i++)
-				g_ptr_array_add(a, g_strdup(x264[i]));
-		} else if (!strcmp(encoder, "h264_nvenc")) {
-			const char *const nvenc[] = { "-preset",    "p5",
-						      "-profile:v", "high",
-						      "-rc",	    "vbr",
-						      "-cq",	    "23" };
-
-			for (gsize i = 0; i < G_N_ELEMENTS(nvenc); i++)
-				g_ptr_array_add(a, g_strdup(nvenc[i]));
-		}
+		if (!strcmp(encoder, "libx264"))
+			add_all(a, x264, G_N_ELEMENTS(x264));
+		else if (!strcmp(encoder, "h264_nvenc"))
+			add_all(a, nvenc, G_N_ELEMENTS(nvenc));
 		if (strcmp(encoder, "libx264")) {
 			g_ptr_array_add(a, g_strdup("-b:v"));
 			g_ptr_array_add(a, g_strdup_printf("%dk", kbps));
@@ -354,11 +465,19 @@ static gboolean convert(const char *ffmpeg, int fd, const char *encoder,
 		g_ptr_array_add(a, g_strdup_printf("%dk", kbps));
 		g_ptr_array_add(a, g_strdup("-bufsize"));
 		g_ptr_array_add(a, g_strdup_printf("%dk", 2 * kbps));
-		const char *const sound[] = { "-c:a", "aac", "-b:a",
-					      "128k", "-ac", "2" };
-
-		for (gsize i = 0; i < G_N_ELEMENTS(sound); i++)
-			g_ptr_array_add(a, g_strdup(sound[i]));
+		if (is_hdr(f))
+			add_all(a, sdr, G_N_ELEMENTS(sdr));
+		add_all(a, common, G_N_ELEMENTS(common));
+		/* LINE keeps the sound's own rate and channels up to these. */
+		if (f->channels > 2) {
+			g_ptr_array_add(a, g_strdup("-ac"));
+			g_ptr_array_add(a, g_strdup("2"));
+		}
+		if (f->rate > LINE_AUDIO_RATE) {
+			g_ptr_array_add(a, g_strdup("-ar"));
+			g_ptr_array_add(a,
+					g_strdup_printf("%d", LINE_AUDIO_RATE));
+		}
 	}
 	g_ptr_array_add(a, g_strdup("-movflags"));
 	g_ptr_array_add(a, g_strdup("+faststart"));
@@ -370,7 +489,7 @@ static gboolean convert(const char *ffmpeg, int fd, const char *encoder,
 		spawn_on((const char *const *)a->pdata, fd, TRUE, NULL);
 
 	return process &&
-	       run_with_progress(process, duration, cancel, progress, data);
+	       run_with_progress(process, f->duration, cancel, progress, data);
 }
 
 /*
@@ -637,8 +756,8 @@ gboolean line_video_prepare(int fd, const char *name, const char *dir,
 			    GCancellable *cancel, LineVideoProgress progress,
 			    gpointer data, char **converted, GError **error)
 {
+	(void)name; /* Every clip is rewritten, whatever its name. */
 	g_autofree char *ffmpeg = g_find_program_in_path("ffmpeg");
-	g_autofree char *lower = g_ascii_strdown(name ? name : "", -1);
 	struct clip_facts facts;
 
 	g_autofree char *repaired = NULL;
@@ -663,18 +782,14 @@ gboolean line_video_prepare(int fd, const char *name, const char *dir,
 			return FALSE;
 		}
 	}
-	gboolean ready = h264_ready(&facts);
-
-	if (ready && (repaired || g_str_has_suffix(lower, ".mp4") ||
-		      g_str_has_suffix(lower, ".m4v"))) {
-		/* The repaired copy is what goes. */
-		if (repaired)
-			close(source);
-		*converted = g_steal_pointer(&repaired);
-		return TRUE;
-	}
-	gboolean done = prepare_from(source, ffmpeg, dir, &facts, ready, cancel,
-				     progress, data, converted, error);
+	/*
+	 * Every clip is written anew, so LINE always gets one H.264 track,
+	 * at most one AAC track and the index first: a clip that already has
+	 * those codecs is only copied into the new MP4, the rest converted.
+	 */
+	gboolean done = prepare_from(source, ffmpeg, dir, &facts,
+				     h264_ready(&facts), cancel, progress, data,
+				     converted, error);
 
 	if (repaired) {
 		close(source);
@@ -714,17 +829,16 @@ static gboolean prepare_from(int fd, const char *ffmpeg, const char *dir,
 			"This video is too long to send as a video.");
 		return FALSE;
 	}
-	kbps = MIN(kbps, 6000);
+	kbps = MIN(kbps, LINE_VIDEO_KBPS);
 	/* The same pictures and sound, only in an MP4. */
 	if (ready)
-		done = convert(ffmpeg, fd, NULL, 0, TRUE, out, facts.duration,
-			       cancel, progress, data);
+		done = convert(ffmpeg, fd, NULL, 0, out, &facts, cancel,
+			       progress, data);
 	for (gsize i = 0; !done && i < G_N_ELEMENTS(encoders); i++)
 		if (!g_cancellable_is_cancelled(cancel) &&
-		    has_encoder(ffmpeg, encoders[i]))
-			done = convert(ffmpeg, fd, encoders[i], (int)kbps,
-				       FALSE, out, facts.duration, cancel,
-				       progress, data);
+		    ffmpeg_has(ffmpeg, "-encoders", encoders[i]))
+			done = convert(ffmpeg, fd, encoders[i], (int)kbps, out,
+				       &facts, cancel, progress, data);
 	struct stat st;
 
 	if (done && (stat(out, &st) || st.st_size <= 0 ||

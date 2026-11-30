@@ -10,6 +10,8 @@ static const char *const strings[][2] = {
 	{ "Converting the video… (%d%%)", "Convirtiendo el vídeo… (%d%%)" },
 	{ "This video could not be prepared for LINE, so it goes as a file.",
 	  "No se pudo preparar este vídeo para LINE, así que se envía como archivo." },
+	{ "LINE would not play this video, so it went as a file.",
+	  "LINE no reproduciría este vídeo, así que se envió como archivo." },
 	{ "Call", "Llamar" },
 	{ "Refresh QR", "Actualizar QR" },
 	{ "Refreshing…", "Actualizando…" },

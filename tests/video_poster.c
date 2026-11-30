@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glib/gstdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -104,14 +105,14 @@ static void no_ffmpeg(void)
 	g_setenv("PATH", saved, TRUE);
 }
 
-/* A clip in the given container and codecs, or NULL when FFmpeg lacks one. */
-static char *clip_as(const char *name, const char *size, const char *video,
-		     const char *audio)
+/* A clip in the given container, codecs and rate, or NULL without them. */
+static char *clip_at(const char *name, const char *size, int rate,
+		     const char *video, const char *audio)
 {
 	g_autofree char *ffmpeg = g_find_program_in_path("ffmpeg");
 	char *path = g_build_filename(dir, name, NULL);
 	g_autofree char *source =
-		g_strdup_printf("testsrc=size=%s:rate=30", size);
+		g_strdup_printf("testsrc=size=%s:rate=%d", size, rate);
 
 	if (!ffmpeg) {
 		g_free(path);
@@ -150,11 +151,19 @@ static char *clip_as(const char *name, const char *size, const char *video,
 	return NULL;
 }
 
+static char *clip_as(const char *name, const char *size, const char *video,
+		     const char *audio)
+{
+	return clip_at(name, size, 30, video, audio);
+}
+
 /* What ffprobe says about a stream: "h264", "aac", "1920" and so on. */
 static char *probe(const char *path, const char *stream, const char *entry)
 {
 	g_autofree char *ffprobe = g_find_program_in_path("ffprobe");
-	g_autofree char *show = g_strconcat("stream=", entry, NULL);
+	g_autofree char *show = strchr(entry, '=') ?
+					g_strdup(entry) :
+					g_strconcat("stream=", entry, NULL);
 	const char *const argv[] = { ffprobe,	"-v",
 				     "error",	"-select_streams",
 				     stream,	"-show_entries",
@@ -172,15 +181,19 @@ static char *probe(const char *path, const char *stream, const char *entry)
 }
 
 struct conversion {
-	const char *name, *size, *video, *audio;
+	const char *name, *size;
+	int rate;
+	const char *video, *audio;
 	gboolean copied;
+	const char *width;
 };
 
 static void prepare_case(gconstpointer data)
 {
 	g_autoptr(GError) error = NULL;
 	const struct conversion *c = data;
-	g_autofree char *path = clip_as(c->name, c->size, c->video, c->audio);
+	g_autofree char *path =
+		clip_at(c->name, c->size, c->rate, c->video, c->audio);
 	g_autofree char *converted = NULL;
 	int percent = -1;
 
@@ -202,23 +215,92 @@ static void prepare_case(gconstpointer data)
 	}
 	g_assert_no_error(error);
 	g_assert_true(ok);
-	if (!strcmp(c->name, "ready.mp4")) {
-		/* Already what LINE plays: sent as it is. */
-		g_assert_null(converted);
-		g_unlink(path);
-		return;
-	}
 	g_assert_nonnull(converted);
 	g_autofree char *video = probe(converted, "v:0", "codec_name");
 	g_autofree char *audio = probe(converted, "a:0", "codec_name");
 	g_autofree char *width = probe(converted, "v:0", "width");
 	g_autofree char *pixels = probe(converted, "v:0", "pix_fmt");
+	g_autofree char *profile = probe(converted, "v:0", "profile");
+	g_autofree char *level = probe(converted, "v:0", "level");
+	g_autofree char *rate = probe(converted, "v:0", "r_frame_rate");
 
 	g_assert_cmpstr(video, ==, "h264");
 	g_assert_cmpstr(audio, ==, "aac");
 	g_assert_cmpstr(pixels, ==, "yuv420p");
-	/* A 2560 px clip comes down to 1920; a copy keeps its pictures. */
-	g_assert_cmpstr(width, ==, c->copied ? "1280" : "1920");
+	/* Fitted inside 960 by 540 either way up; a copy keeps its own. */
+	g_assert_cmpstr(width, ==, c->width);
+	g_assert_cmpint(atoi(level), <=, c->copied ? 41 : 31);
+	g_assert_cmpstr(rate, ==, "30/1");
+	if (!c->copied)
+		g_assert_nonnull(strstr(profile, "Baseline"));
+	g_unlink(converted);
+	g_unlink(path);
+}
+
+/*
+ * A portrait phone clip stored on its side with a display matrix. LINE's
+ * encoder applies the turn, so the copy is upright and carries none.
+ */
+static void prepare_rotated(void)
+{
+	g_autoptr(GError) error = NULL;
+	g_autofree char *ffmpeg = g_find_program_in_path("ffmpeg");
+	g_autofree char *path = g_build_filename(dir, "phone.mp4", NULL);
+	g_autofree char *converted = NULL;
+
+	if (!ffmpeg) {
+		g_test_skip("FFmpeg is not installed");
+		return;
+	}
+	const char *const argv[] = { ffmpeg,
+				     "-nostdin",
+				     "-loglevel",
+				     "error",
+				     "-y",
+				     "-noautorotate",
+				     "-display_rotation:v:0",
+				     "90",
+				     "-f",
+				     "lavfi",
+				     "-i",
+				     "testsrc=size=960x540:rate=30",
+				     "-t",
+				     "1",
+				     "-c:v",
+				     "libx264",
+				     "-pix_fmt",
+				     "yuv420p",
+				     path,
+				     NULL };
+	g_autoptr(GSubprocess) p = g_subprocess_newv(
+		argv, G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
+	g_autofree char *turn = NULL;
+
+	if (!p || !g_subprocess_wait_check(p, NULL, NULL)) {
+		g_test_skip("FFmpeg cannot make this test clip here");
+		return;
+	}
+	turn = probe(path, "v:0", "stream_side_data=rotation");
+	if (!turn || !atoi(turn)) {
+		g_test_skip(
+			"this FFmpeg wrote no display matrix into the clip");
+		g_unlink(path);
+		return;
+	}
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+	g_assert_true(line_video_prepare(fd, "phone.mp4", dir, NULL, NULL, NULL,
+					 &converted, &error));
+	g_assert_no_error(error);
+	close(fd);
+	g_autofree char *width = probe(converted, "v:0", "width");
+	g_autofree char *height = probe(converted, "v:0", "height");
+	g_autofree char *left =
+		probe(converted, "v:0", "stream_side_data=rotation");
+
+	g_assert_cmpstr(width, ==, "540");
+	g_assert_cmpstr(height, ==, "960");
+	g_assert_cmpstr(left, ==, "");
 	g_unlink(converted);
 	g_unlink(path);
 }
@@ -439,11 +521,17 @@ static void prepare_broken(void)
 int main(int argc, char **argv)
 {
 	static const struct conversion cases[] = {
-		{ "ready.mp4", "1280x720", "libx264", "aac", FALSE },
-		{ "h264.mkv", "1280x720", "libx264", "aac", TRUE },
-		{ "vp9.webm", "2560x1440", "libvpx-vp9", "libopus", FALSE },
-		{ "mpeg4.avi", "2560x1440", "mpeg4", "mp3", FALSE },
-		{ "hevc.mov", "2560x1440", "libx265", "aac", FALSE },
+		/* Already what LINE sends: still rewritten, but only copied. */
+		{ "ready.mp4", "960x540", 30, "libx264", "aac", TRUE, "960" },
+		{ "h264.mkv", "540x960", 30, "libx264", "aac", TRUE, "540" },
+		/* H.264 and AAC, but larger or faster than LINE sends. */
+		{ "hd.mp4", "1280x720", 30, "libx264", "aac", FALSE, "960" },
+		{ "tall.mp4", "1080x1920", 30, "libx264", "aac", FALSE, "540" },
+		{ "fast.mp4", "960x540", 60, "libx264", "aac", FALSE, "960" },
+		{ "vp9.webm", "2560x1440", 30, "libvpx-vp9", "libopus", FALSE,
+		  "960" },
+		{ "mpeg4.avi", "2560x1440", 30, "mpeg4", "mp3", FALSE, "960" },
+		{ "hevc.mov", "2560x1440", 30, "libx265", "aac", FALSE, "960" },
 	};
 	int status;
 
@@ -459,6 +547,7 @@ int main(int argc, char **argv)
 
 		g_test_add_data_func(name, &cases[i], prepare_case);
 	}
+	g_test_add_func("/video-poster/prepare/rotated", prepare_rotated);
 	g_test_add_func("/video-poster/prepare/broken", prepare_broken);
 	g_test_add_data_func("/video-poster/repair/moov-last",
 			     GINT_TO_POINTER(FALSE), repair_case);

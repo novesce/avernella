@@ -9,6 +9,8 @@ static const char *const strings[][2] = {
 	{ "Converting the video… (%d%%)", "Menukar video… (%d%%)" },
 	{ "This video could not be prepared for LINE, so it goes as a file.",
 	  "Video ini tidak dapat disediakan untuk LINE, jadi ia dihantar sebagai fail." },
+	{ "LINE would not play this video, so it went as a file.",
+	  "LINE tidak dapat memainkan video ini, jadi ia dihantar sebagai fail." },
 	{ "Call", "Panggil" },
 	{ "Refresh QR", "Segar semula QR" },
 	{ "Refreshing…", "Menyegar semula…" },

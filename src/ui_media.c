@@ -4506,6 +4506,10 @@ void ui_media_reply(const char *method, Json *p, guint tag, Json *result,
 		}
 		return;
 	}
+	if (!strcmp(method, "sendFile") && !error && result &&
+	    json_object_get_boolean(ui_field(result, "sentAsFile")))
+		ui_status(_(
+			"LINE would not play this video, so it went as a file."));
 	if ((!strcmp(method, "sendPhoto") || !strcmp(method, "sendFile")) &&
 	    m.paste_sent) {
 		const char *path = ui_string(p, "path", "");

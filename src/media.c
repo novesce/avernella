@@ -392,6 +392,7 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 {
 	g_autoptr(GBytes) original = bytes;
 	g_autoptr(J) video_info = NULL;
+	gboolean as_file = FALSE;
 
 	if (type == LINE_MEDIA_VIDEO) {
 		const char *format = poster ? image_format(poster) : NULL;
@@ -403,6 +404,7 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 		    g_bytes_get_size(poster) > LINE_MEDIA_PREVIEW_LIMIT) {
 			g_clear_pointer(&video_info, json_object_put);
 			type = LINE_MEDIA_FILE;
+			as_file = TRUE;
 		}
 	}
 	const char *sid = media_namespace(type);
@@ -535,7 +537,13 @@ static J *send_attachment_bytes(Line *s, const char *chat, GBytes *bytes,
 			meta, "MEDIA_CONTENT_INFO",
 			json_object_new_string(json_object_to_json_string_ext(
 				info, JSON_C_TO_STRING_PLAIN)));
-	return line_send_sealed(s, chat, type, meta, chunks, NULL, error);
+	J *ack = line_send_sealed(s, chat, type, meta, chunks, NULL, error);
+
+	/* The window says so when a video had to go as a file. */
+	if (ack && as_file)
+		json_object_object_add(ack, "sentAsFile",
+				       json_object_new_boolean(TRUE));
+	return ack;
 }
 
 J *line_send_attachment(Line *s, const char *chat, const char *path, int type,
